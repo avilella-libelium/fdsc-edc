@@ -70,7 +70,6 @@ public class AuditEventSubscriber implements EventSubscriber {
   static final String ATTR_PROVIDER = "participant.provider";
   static final String ATTR_CONSUMER = "participant.consumer";
   static final String ATTR_SIGNING_DATE = "contract.signing.date";
-  static final String ATTR_TRANSFER_TYPE = "transfer.type";
   static final String ATTR_TRANSFER_REASON = "transfer.reason";
   static final String ATTR_DESTINATION_TYPE = "transfer.data.destination.type";
 
@@ -81,7 +80,6 @@ public class AuditEventSubscriber implements EventSubscriber {
   static final String ATTR_STATE_NEW = "audit.state.new";
 
   static final String BODY_PREFIX = "Audit: ";
-  static final String UNKNOWN_TRANSFER_TYPE = "UNKNOWN";
   static final String UNSPECIFIED_DESTINATION = "NOT_SPECIFIED";
 
   private final Logger otelLogger;
@@ -196,8 +194,6 @@ public class AuditEventSubscriber implements EventSubscriber {
       putIfPresent(attributes, ATTR_PROVIDER, agreement.providerId());
       putIfPresent(attributes, ATTR_CONSUMER, agreement.consumerId());
     }
-    attributes.put(
-        ATTR_TRANSFER_TYPE, event.getType() != null ? event.getType() : UNKNOWN_TRANSFER_TYPE);
     if (event instanceof TransferProcessStarted started) {
       var dataAddress = started.getDataAddress();
       attributes.put(

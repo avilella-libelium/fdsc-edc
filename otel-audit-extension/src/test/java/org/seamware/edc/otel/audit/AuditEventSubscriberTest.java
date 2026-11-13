@@ -290,7 +290,6 @@ public class AuditEventSubscriberTest {
     assertEquals("TERMINATED", attr(terminated, AuditEventSubscriber.ATTR_STATE_NEW));
     assertEquals("asset-1", attr(terminated, AuditEventSubscriber.ATTR_ASSET_ID));
     assertEquals("agreement-1", attr(terminated, AuditEventSubscriber.ATTR_CONTRACT_ID));
-    assertEquals("PROVIDER", attr(terminated, AuditEventSubscriber.ATTR_TRANSFER_TYPE));
     assertEquals("boom", attr(terminated, AuditEventSubscriber.ATTR_TRANSFER_REASON));
     assertEquals("dataspace-protocol-http", attr(terminated, AuditEventSubscriber.ATTR_PROTOCOL));
     assertEquals("ctx-1", attr(terminated, "participant.context.id"));
@@ -334,9 +333,6 @@ public class AuditEventSubscriberTest {
 
     var records = exporter.getFinishedLogRecordItems();
     assertEquals("HttpData", attr(records.get(0), AuditEventSubscriber.ATTR_DESTINATION_TYPE));
-    assertEquals(
-        AuditEventSubscriber.UNKNOWN_TRANSFER_TYPE,
-        attr(records.get(0), AuditEventSubscriber.ATTR_TRANSFER_TYPE));
     assertEquals(
         AuditEventSubscriber.UNSPECIFIED_DESTINATION,
         attr(records.get(1), AuditEventSubscriber.ATTR_DESTINATION_TYPE));

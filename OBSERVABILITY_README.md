@@ -160,7 +160,6 @@ carried by the EDC event are omitted, never emitted empty.
 | `participant.provider`, `participant.consumer` | negotiation, transfer | Provider and consumer ids. On `FINALIZED`, the agreement parties. Before, this connector and its counterparty, ordered by `participant.role`; omitted when the role is unknown. On transfers, the agreement parties, only when the agreement is cached (see below) |
 | `contract.signing.date` | negotiation `FINALIZED` | Agreement signing date (epoch seconds) |
 | `transfer.id` | transfer | Transfer process id |
-| `transfer.type` | transfer | Transfer type, `UNKNOWN` if it is not set |
 | `transfer.data.destination.type` | transfer `STARTED` | Data address type, `NOT_SPECIFIED` if it is not set |
 | `transfer.reason` | transfer `TERMINATED` / `SUSPENDED` | Reason given by EDC |
 
