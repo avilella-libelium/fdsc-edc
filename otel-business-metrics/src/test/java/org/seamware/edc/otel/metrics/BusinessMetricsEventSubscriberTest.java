@@ -47,7 +47,7 @@ import org.eclipse.edc.connector.controlplane.contract.spi.event.contractnegotia
 import org.eclipse.edc.connector.controlplane.contract.spi.event.contractnegotiation.ContractNegotiationInitiated;
 import org.eclipse.edc.connector.controlplane.contract.spi.event.contractnegotiation.ContractNegotiationRequested;
 import org.eclipse.edc.connector.controlplane.contract.spi.types.agreement.ContractAgreement;
-import org.eclipse.edc.connector.controlplane.transfer.spi.event.TransferProcessDeprovisioned;
+import org.eclipse.edc.connector.controlplane.transfer.spi.event.TransferProcessCompleted;
 import org.eclipse.edc.connector.controlplane.transfer.spi.event.TransferProcessEvent;
 import org.eclipse.edc.connector.controlplane.transfer.spi.event.TransferProcessInitiated;
 import org.eclipse.edc.connector.controlplane.transfer.spi.event.TransferProcessSuspended;
@@ -133,9 +133,6 @@ public class BusinessMetricsEventSubscriberTest {
         envelope(
             transfer("tp-1", TransferProcessTerminated.Builder.newInstance().reason("boom")),
             START + 2_000));
-    subscriber.on(
-        envelope(
-            transfer("tp-1", TransferProcessDeprovisioned.Builder.newInstance()), START + 5_000));
 
     var interruptions = BusinessMetricsEventSubscriber.METRIC_TRANSFER_INTERRUPTIONS;
     assertEquals(1, counter(interruptions, interruption("SUSPENDED", "paused")));
@@ -144,15 +141,31 @@ public class BusinessMetricsEventSubscriberTest {
         1,
         counter(
             BusinessMetricsEventSubscriber.METRIC_TRANSFER_TRANSITIONS,
-            Attributes.of(ATTR_TRANSFER_STATE, "DEPROVISIONED", ATTR_ROLE, "provider")));
+            Attributes.of(ATTR_TRANSFER_STATE, "TERMINATED", ATTR_ROLE, "provider")));
 
     var duration =
         histogram(
                 BusinessMetricsEventSubscriber.METRIC_TRANSFER_DURATION,
-                Attributes.of(ATTR_ROLE, "provider"))
+                Attributes.of(ATTR_TRANSFER_STATE, "TERMINATED", ATTR_ROLE, "provider"))
             .orElseThrow();
     assertEquals(1, duration.getCount());
-    assertEquals(5.0, duration.getSum(), 1e-9);
+    assertEquals(2.0, duration.getSum(), 1e-9);
+  }
+
+  @Test
+  void completedTransferDurationIsRecordedByFinalState() {
+    subscriber.on(
+        envelope(transfer("tp-1", TransferProcessInitiated.Builder.newInstance()), START));
+    subscriber.on(
+        envelope(transfer("tp-1", TransferProcessCompleted.Builder.newInstance()), START + 3_000));
+
+    var duration =
+        histogram(
+                BusinessMetricsEventSubscriber.METRIC_TRANSFER_DURATION,
+                Attributes.of(ATTR_TRANSFER_STATE, "COMPLETED", ATTR_ROLE, "provider"))
+            .orElseThrow();
+    assertEquals(1, duration.getCount());
+    assertEquals(3.0, duration.getSum(), 1e-9);
   }
 
   @Test

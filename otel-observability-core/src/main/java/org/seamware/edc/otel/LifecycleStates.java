@@ -28,7 +28,7 @@ public final class LifecycleStates {
   /** States after which no further events are expected for the entity. */
   public static final Set<String> NEGOTIATION_FINAL_STATES = Set.of("FINALIZED", "TERMINATED");
 
-  public static final Set<String> TRANSFER_FINAL_STATES = Set.of("DEPROVISIONED");
+  public static final Set<String> TRANSFER_FINAL_STATES = Set.of("COMPLETED", "TERMINATED");
 
   /**
    * First state emitted for a new negotiation: INITIATED on the consumer, REQUESTED on the

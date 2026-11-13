@@ -98,7 +98,10 @@ public class BusinessMetricsEventSubscriber implements EventSubscriber {
     this.transferTransitions =
         counter(meter, METRIC_TRANSFER_TRANSITIONS, "Transfer process state transitions");
     this.transferDuration =
-        histogram(meter, METRIC_TRANSFER_DURATION, "Transfer process duration until DEPROVISIONED");
+        histogram(
+            meter,
+            METRIC_TRANSFER_DURATION,
+            "Transfer process duration until COMPLETED or TERMINATED");
     this.transferInterruptions =
         counter(
             meter,
@@ -140,15 +143,15 @@ public class BusinessMetricsEventSubscriber implements EventSubscriber {
     var state = LifecycleStates.toState(event.name(), LifecycleStates.TRANSFER_EVENT_PREFIX);
     var transition = transferTracker.track(event.getTransferProcessId(), state, envelope.getAt());
 
-    transferTransitions.add(
-        1, withRole(Attributes.builder().put(ATTR_TRANSFER_STATE, state), event));
-    // the final state is always DEPROVISIONED, so only the role is worth splitting by
+    var attributes = withRole(Attributes.builder().put(ATTR_TRANSFER_STATE, state), event);
+    transferTransitions.add(1, attributes);
+    // split by final state (COMPLETED / TERMINATED), like the negotiation duration
     recordDuration(
         transferDuration,
         transition,
         LifecycleStates.TRANSFER_INITIAL_STATES,
         envelope.getAt(),
-        withRole(Attributes.builder(), event));
+        attributes);
 
     String reason;
     if (event instanceof TransferProcessTerminated terminated) {

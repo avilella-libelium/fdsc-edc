@@ -315,7 +315,7 @@ OpenTelemetry SDK periodic reader.
 | `edc.controlplane.negotiation.transitions` | counter | `{transition}` | `negotiation.state` | One per negotiation state change |
 | `edc.controlplane.negotiation.duration` | histogram | `s` | `negotiation.state` (`FINALIZED` / `TERMINATED`) | From the first state (`INITIATED`, `REQUESTED` or `OFFERED`) to the final state |
 | `edc.controlplane.transfer.transitions` | counter | `{transition}` | `transfer.state`, `participant.role` | One per transfer state change |
-| `edc.controlplane.transfer.duration` | histogram | `s` | `participant.role` | From `INITIATED` to `DEPROVISIONED` |
+| `edc.controlplane.transfer.duration` | histogram | `s` | `transfer.state` (`COMPLETED` / `TERMINATED`), `participant.role` | From `INITIATED` to the final state |
 | `edc.controlplane.transfer.interruptions` | counter | `{transition}` | `transfer.state` (`TERMINATED` / `SUSPENDED`), `transfer.reason`, `participant.role` | Terminations and suspensions, by reason |
 
 Histogram buckets (seconds): `0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1800, 3600`.
