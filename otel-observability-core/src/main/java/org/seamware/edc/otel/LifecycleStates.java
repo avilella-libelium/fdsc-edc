@@ -19,16 +19,26 @@ package org.seamware.edc.otel;
 import java.util.Locale;
 import java.util.Set;
 
-/** State names derived from EDC contract negotiation and transfer process event names. */
+/**
+ * State names derived from EDC contract negotiation and transfer process event names.
+ *
+ * <p>The names duplicate {@code ContractNegotiationStates} and {@code TransferProcessStates} on
+ * purpose. Delegating to their {@code isFinal} would need {@code Enum.valueOf} on a name derived
+ * from the event name, which throws on an unknown name and would break the telemetry pipeline on a
+ * new or unexpected EDC state. {@code Set.contains} simply treats an unknown state as not final.
+ */
 public final class LifecycleStates {
 
   public static final String NEGOTIATION_EVENT_PREFIX = "contract.negotiation.";
   public static final String TRANSFER_EVENT_PREFIX = "transfer.process.";
 
-  /** States after which no further events are expected for the entity. */
-  public static final Set<String> NEGOTIATION_FINAL_STATES = Set.of("FINALIZED", "TERMINATED");
+  /** Final state shared by negotiations and transfers when they end abnormally. */
+  public static final String STATE_TERMINATED = "TERMINATED";
 
-  public static final Set<String> TRANSFER_FINAL_STATES = Set.of("COMPLETED", "TERMINATED");
+  /** States after which no further events are expected for the entity. */
+  public static final Set<String> NEGOTIATION_FINAL_STATES = Set.of("FINALIZED", STATE_TERMINATED);
+
+  public static final Set<String> TRANSFER_FINAL_STATES = Set.of("COMPLETED", STATE_TERMINATED);
 
   /**
    * First state emitted for a new negotiation: INITIATED on the consumer, REQUESTED on the

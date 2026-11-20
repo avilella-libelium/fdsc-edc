@@ -49,6 +49,8 @@ public record OtlpExportConfig(Protocol protocol, String logsEndpoint, String me
   static final AttributeKey<String> DATASPACE_PARTICIPANT_ID =
       AttributeKey.stringKey("dataspace.participant.id");
 
+  private static final String PROTOCOL_HTTP_PROTOBUF = "http/protobuf";
+  private static final String PROTOCOL_GRPC = "grpc";
   private static final String LOGS_PATH = "/v1/logs";
   private static final String METRICS_PATH = "/v1/metrics";
 
@@ -130,14 +132,20 @@ public record OtlpExportConfig(Protocol protocol, String logsEndpoint, String me
   }
 
   static Protocol parseProtocol(String protocol) {
-    if (isBlank(protocol) || "http/protobuf".equals(protocol.trim())) {
+    if (isBlank(protocol) || PROTOCOL_HTTP_PROTOBUF.equals(protocol.trim())) {
       return Protocol.HTTP_PROTOBUF;
     }
-    if ("grpc".equals(protocol.trim())) {
+    if (PROTOCOL_GRPC.equals(protocol.trim())) {
       return Protocol.GRPC;
     }
     throw new IllegalArgumentException(
-        "Unsupported OTLP protocol '" + protocol + "', expected 'grpc' or 'http/protobuf'");
+        "Unsupported OTLP protocol '"
+            + protocol
+            + "', expected '"
+            + PROTOCOL_GRPC
+            + "' or '"
+            + PROTOCOL_HTTP_PROTOBUF
+            + "'");
   }
 
   static Map<String, String> parseResourceAttributes(String resourceAttributes) {

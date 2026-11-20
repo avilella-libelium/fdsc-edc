@@ -52,6 +52,10 @@ public class OtelAuditExtension implements ServiceExtension {
   private static final int TMF_EVENTS_PORT = 8688;
   private static final String TMF_EVENTS_PATH = "/tmf-events";
 
+  // same keys as TMFConfig, duplicated to keep this module independent of tmf-extension
+  private static final String TMF_ENABLED_SETTING = "tmfExtension.enabled";
+  private static final String TMF_PRODUCT_CATALOG_API_SETTING = "tmfExtension.productCatalogApi";
+
   @Setting(
       key = "edc.otel.audit.enabled",
       description = "Enables OpenTelemetry audit logs for negotiation and transfer events",
@@ -166,13 +170,15 @@ public class OtelAuditExtension implements ServiceExtension {
   private void initializeCatalogAudit(
       ServiceExtensionContext context, Monitor monitor, String participantId) {
     var config = context.getConfig();
-    if (!config.getBoolean("tmfExtension.enabled", false)) {
-      monitor.info("Otel Audit: catalog audit skipped, it requires tmfExtension.enabled=true");
+    if (!config.getBoolean(TMF_ENABLED_SETTING, false)) {
+      monitor.info(
+          "Otel Audit: catalog audit skipped, it requires " + TMF_ENABLED_SETTING + "=true");
       return;
     }
-    var productCatalogApi = config.getString("tmfExtension.productCatalogApi", null);
+    var productCatalogApi = config.getString(TMF_PRODUCT_CATALOG_API_SETTING, null);
     if (productCatalogApi == null) {
-      monitor.warning("Otel Audit: catalog audit skipped, tmfExtension.productCatalogApi not set");
+      monitor.warning(
+          "Otel Audit: catalog audit skipped, " + TMF_PRODUCT_CATALOG_API_SETTING + " not set");
       return;
     }
     var callbackUrl =

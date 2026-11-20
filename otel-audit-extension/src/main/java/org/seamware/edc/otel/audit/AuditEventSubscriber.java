@@ -239,7 +239,8 @@ public class AuditEventSubscriber implements EventSubscriber {
   }
 
   private void emit(EventEnvelope<?> envelope, String newState, Attributes attributes) {
-    var severity = "TERMINATED".equals(newState) ? Severity.WARN : Severity.INFO;
+    var severity =
+        LifecycleStates.STATE_TERMINATED.equals(newState) ? Severity.WARN : Severity.INFO;
 
     otelLogger
         .logRecordBuilder()

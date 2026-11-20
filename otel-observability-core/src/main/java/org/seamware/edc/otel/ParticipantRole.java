@@ -36,13 +36,14 @@ public final class ParticipantRole {
    * to a role.
    */
   public static String fromProcessType(String processType) {
-    if (PROCESS_TYPE_PROVIDER.equals(processType)) {
-      return PROVIDER;
+    if (processType == null) {
+      return null;
     }
-    if (PROCESS_TYPE_CONSUMER.equals(processType)) {
-      return CONSUMER;
-    }
-    return null;
+    return switch (processType) {
+      case PROCESS_TYPE_PROVIDER -> PROVIDER;
+      case PROCESS_TYPE_CONSUMER -> CONSUMER;
+      default -> null;
+    };
   }
 
   /**
