@@ -31,6 +31,7 @@ import org.eclipse.edc.spi.event.EventRouter;
 import org.eclipse.edc.spi.monitor.Monitor;
 import org.eclipse.edc.spi.system.ServiceExtension;
 import org.eclipse.edc.spi.system.ServiceExtensionContext;
+import org.eclipse.edc.spi.system.configuration.Config;
 import org.eclipse.edc.spi.types.TypeManager;
 import org.eclipse.edc.web.spi.WebService;
 import org.eclipse.edc.web.spi.configuration.PortMapping;
@@ -55,6 +56,8 @@ public class OtelAuditExtension implements ServiceExtension {
   // same keys as TMFConfig, duplicated to keep this module independent of tmf-extension
   private static final String TMF_ENABLED_SETTING = "tmfExtension.enabled";
   private static final String TMF_PRODUCT_CATALOG_API_SETTING = "tmfExtension.productCatalogApi";
+  private static final String HOSTNAME_SETTING = "edc.hostname";
+  private static final String CALLBACK_URL_SETTING = "edc.otel.audit.catalog.callback-url";
 
   @Setting(
       key = "edc.otel.audit.enabled",
@@ -83,10 +86,11 @@ public class OtelAuditExtension implements ServiceExtension {
   private boolean catalogEnabled;
 
   @Setting(
-      key = "edc.otel.audit.catalog.callback-url",
+      key = CALLBACK_URL_SETTING,
       description =
           "URL TMForum uses to deliver catalog events. Defaults to"
-              + " http://<edc.hostname>:<web.http.tmfevents.port><web.http.tmfevents.path>",
+              + " http://<edc.hostname>:<web.http.tmfevents.port><web.http.tmfevents.path>."
+              + " Catalog audit is skipped when neither this nor edc.hostname is set",
       required = false)
   private String catalogCallbackUrl;
 
@@ -181,14 +185,16 @@ public class OtelAuditExtension implements ServiceExtension {
           "Otel Audit: catalog audit skipped, " + TMF_PRODUCT_CATALOG_API_SETTING + " not set");
       return;
     }
-    var callbackUrl =
-        catalogCallbackUrl != null
-            ? catalogCallbackUrl
-            : String.format(
-                "http://%s:%d%s",
-                config.getString("edc.hostname", "localhost"),
-                tmfEventsApiConfiguration.port(),
-                tmfEventsApiConfiguration.path());
+    var callbackUrl = callbackUrl(config);
+    if (callbackUrl == null) {
+      // a localhost fallback would subscribe fine but TMForum could never deliver the events
+      monitor.warning(
+          "Otel Audit: catalog audit skipped, TMForum needs a reachable callback: set "
+              + HOSTNAME_SETTING
+              + " or "
+              + CALLBACK_URL_SETTING);
+      return;
+    }
 
     var auditor =
         new TmfCatalogEventAuditor(
@@ -220,6 +226,20 @@ public class OtelAuditExtension implements ServiceExtension {
             callbackUrl,
             catalogRetryInterval);
     monitor.info("Otel Audit: catalog audit via TMForum notifications, callback " + callbackUrl);
+  }
+
+  /** URL TMForum calls back, or {@code null} when neither it nor the hostname is configured. */
+  private String callbackUrl(Config config) {
+    if (catalogCallbackUrl != null && !catalogCallbackUrl.isBlank()) {
+      return catalogCallbackUrl.trim();
+    }
+    var hostname = config.getString(HOSTNAME_SETTING, null);
+    if (hostname == null || hostname.isBlank()) {
+      return null;
+    }
+    return String.format(
+        "http://%s:%d%s",
+        hostname.trim(), tmfEventsApiConfiguration.port(), tmfEventsApiConfiguration.path());
   }
 
   @Settings

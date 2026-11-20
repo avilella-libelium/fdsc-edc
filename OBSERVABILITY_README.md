@@ -232,7 +232,7 @@ the connector back for each change, and the connector turns each call into an au
 | Key | Default | Description |
 |-----|---------|-------------|
 | `edc.otel.audit.catalog.enabled` (env `EDC_OTEL_AUDIT_CATALOG_ENABLED`) | `true` | Turns catalog audit on or off. Independent of `edc.otel.audit.enabled` |
-| `edc.otel.audit.catalog.callback-url` | computed | URL that TMForum calls. If it is not set, it is `http://<edc.hostname>:<web.http.tmfevents.port><web.http.tmfevents.path>` |
+| `edc.otel.audit.catalog.callback-url` | computed | URL that TMForum calls. If it is not set, it is `http://<edc.hostname>:<web.http.tmfevents.port><web.http.tmfevents.path>`. If neither this nor `edc.hostname` is set, catalog audit is skipped with a warning |
 | `web.http.tmfevents.port` (env `WEB_HTTP_TMFEVENTS_PORT`) | `8688` | Port where the connector listens for TMForum callbacks |
 | `web.http.tmfevents.path` (env `WEB_HTTP_TMFEVENTS_PATH`) | `/tmf-events` | Path where the connector listens for TMForum callbacks |
 | `edc.otel.audit.catalog.retry-interval` | `30` | **Seconds** between attempts when a hub subscription fails |
@@ -445,7 +445,8 @@ code on failure.
 Most likely causes first:
 
 1. **`tmfExtension.enabled` is not `true`**, or `tmfExtension.productCatalogApi` is not set. Look for
-   `Otel Audit: catalog audit skipped, …` at startup.
+   `Otel Audit: catalog audit skipped, …` at startup. It is also skipped when neither `edc.hostname`
+   nor `edc.otel.audit.catalog.callback-url` is set.
 2. **TMForum cannot reach the connector.** The subscriptions succeed (that is connector → TMForum),
    but the callbacks never arrive (TMForum → connector). Check that:
    - the callback URL in the startup line resolves **from inside TMForum's network** (`edc.hostname`
