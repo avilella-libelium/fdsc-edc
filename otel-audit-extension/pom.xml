@@ -83,6 +83,19 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-params</artifactId>
+            <version>${version.org.junit}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- JAX-RS runtime (Jersey, as in the controlplane) needed to build a Response in tests -->
+        <dependency>
+            <groupId>org.eclipse.edc</groupId>
+            <artifactId>jersey-core</artifactId>
+            <version>${edc.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.mockito</groupId>
             <artifactId>mockito-core</artifactId>
             <version>${version.org.mockito}</version>

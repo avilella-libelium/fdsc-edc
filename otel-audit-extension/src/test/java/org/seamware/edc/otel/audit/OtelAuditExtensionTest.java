@@ -16,6 +16,7 @@
  */
 package org.seamware.edc.otel.audit;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
@@ -26,6 +27,7 @@ import static org.mockito.Mockito.when;
 
 import io.opentelemetry.api.logs.Logger;
 import java.time.Clock;
+import java.util.HashMap;
 import java.util.Map;
 import okhttp3.OkHttpClient;
 import org.eclipse.edc.spi.event.EventRouter;
@@ -49,6 +51,11 @@ import org.mockito.quality.Strictness;
 @MockitoSettings(strictness = Strictness.LENIENT)
 public class OtelAuditExtensionTest {
 
+  private static final String TMF_ENABLED = "tmfExtension.enabled";
+  private static final String TMF_CATALOG_API = "tmfExtension.productCatalogApi";
+  private static final String HOSTNAME = "edc.hostname";
+
+  private static final String SECRET = "s3cr3t";
   private static final String CATALOG_API =
       "http://tmforum:8080/tmf-api/productCatalogManagement/v4";
 
@@ -68,6 +75,7 @@ public class OtelAuditExtensionTest {
   void setUp() throws Exception {
     when(context.getMonitor()).thenReturn(monitor);
     setField("catalogEnabled", true);
+    setField("catalogCallbackSecret", SECRET);
     setField(
         "tmfEventsApiConfiguration",
         new OtelAuditExtension.TmfEventsApiConfiguration(8688, "/tmf-events"));
@@ -100,6 +108,7 @@ public class OtelAuditExtensionTest {
 
     verify(webService).registerResource(eq("tmfevents"), any(TmfCatalogEventController.class));
     verify(monitor).info(contains("callback http://fdsc-edc:8688/tmf-events"));
+    verify(monitor, never()).info(contains(SECRET));
   }
 
   @Test
@@ -114,8 +123,47 @@ public class OtelAuditExtensionTest {
     verify(monitor).info(contains("callback http://edc.example:8688/tmf-events"));
   }
 
+  @Test
+  void catalogAuditIsSkippedWithoutASecret() throws Exception {
+    setField("catalogCallbackSecret", null);
+    givenConfig(Map.of(TMF_ENABLED, "true", TMF_CATALOG_API, CATALOG_API, HOSTNAME, "fdsc-edc"));
+
+    extension.initialize(context);
+
+    verify(portMappingRegistry, never()).register(any());
+    verify(webService, never()).registerResource(anyString(), any());
+    verify(monitor).warning(contains("edc.otel.audit.catalog.secret"));
+  }
+
+  @Test
+  void nothingIsRegisteredWhenTelemetryIsDisabled() {
+    when(context.getConfig())
+        .thenReturn(
+            ConfigFactory.fromMap(
+                Map.of(TMF_ENABLED, "true", TMF_CATALOG_API, CATALOG_API, HOSTNAME, "fdsc-edc")));
+
+    extension.initialize(context);
+
+    verify(eventRouter, never()).register(any(), any());
+    verify(portMappingRegistry, never()).register(any());
+    verify(webService, never()).registerResource(anyString(), any());
+  }
+
+  @Test
+  void secretIsAppendedAsQueryParameter() {
+    assertEquals(
+        "http://edc:8688/tmf-events?secret=a%2Bb%26c",
+        OtelAuditExtension.withSecret("http://edc:8688/tmf-events", "a+b&c"));
+    assertEquals(
+        "http://edc:8688/tmf-events?x=1&secret=s",
+        OtelAuditExtension.withSecret("http://edc:8688/tmf-events?x=1", "s"));
+  }
+
+  /** Telemetry is opt-in, so every catalog test enables it. */
   private void givenConfig(Map<String, String> settings) {
-    when(context.getConfig()).thenReturn(ConfigFactory.fromMap(settings));
+    var withTelemetry = new HashMap<>(settings);
+    withTelemetry.put("edc.otel.enabled", "true");
+    when(context.getConfig()).thenReturn(ConfigFactory.fromMap(withTelemetry));
   }
 
   // EDC sets @Setting and @Configuration fields by reflection; Mockito only injects @Inject

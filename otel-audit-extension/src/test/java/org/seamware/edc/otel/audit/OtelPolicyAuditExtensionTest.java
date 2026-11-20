@@ -64,7 +64,10 @@ public class OtelPolicyAuditExtensionTest {
   void setUp() {
     when(context.getMonitor()).thenReturn(monitor);
     when(context.getConfig())
-        .thenReturn(ConfigFactory.fromMap(Map.of("edc.participant.id", "urn:connector:fdsc-edc")));
+        .thenReturn(
+            ConfigFactory.fromMap(
+                Map.of(
+                    "edc.otel.enabled", "true", "edc.participant.id", "urn:connector:fdsc-edc")));
   }
 
   @Test
@@ -89,6 +92,19 @@ public class OtelPolicyAuditExtensionTest {
     setConfig(
         new OtelPolicyAuditExtension.PolicyAuditConfig(
             false, PolicyEvaluationAuditValidator.DEFAULT_EXCLUDED_SCOPES));
+
+    extension.initialize(context);
+
+    verify(context).registerService(ContractValidationService.class, contractValidationService);
+    verify(policyEngine, never()).registerPostValidator(any(), any());
+  }
+
+  @Test
+  void disabledTelemetryRegistersTheOriginalServiceUnchanged() throws Exception {
+    when(context.getConfig()).thenReturn(ConfigFactory.fromMap(Map.of()));
+    setConfig(
+        new OtelPolicyAuditExtension.PolicyAuditConfig(
+            true, PolicyEvaluationAuditValidator.DEFAULT_EXCLUDED_SCOPES));
 
     extension.initialize(context);
 

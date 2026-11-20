@@ -17,6 +17,7 @@
 package org.seamware.edc.otel.audit;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -34,8 +35,13 @@ import java.util.Map;
 import org.eclipse.edc.spi.monitor.Monitor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TmfCatalogEventControllerTest {
+
+  private static final String SECRET = "s3cr3t";
 
   private TmfCatalogEventAuditor auditor;
   private Monitor monitor;
@@ -45,12 +51,13 @@ public class TmfCatalogEventControllerTest {
   void setUp() {
     auditor = mock(TmfCatalogEventAuditor.class);
     monitor = mock(Monitor.class);
-    controller = new TmfCatalogEventController(auditor, new ObjectMapper(), monitor);
+    controller = new TmfCatalogEventController(auditor, new ObjectMapper(), monitor, SECRET);
   }
 
   @Test
   void validBodyIsParsedAndAudited() {
     controller.onEvent(
+        SECRET,
         """
         {"eventType":"ProductSpecificationCreateEvent",
          "event":{"productSpecification":{"id":"spec-1","lifecycleStatus":"Active"}},
@@ -70,7 +77,7 @@ public class TmfCatalogEventControllerTest {
 
   @Test
   void nullBodyIsAuditedAsEmptyNotification() {
-    assertDoesNotThrow(() -> controller.onEvent(null));
+    assertDoesNotThrow(() -> controller.onEvent(SECRET, null));
 
     verify(auditor).audit(Map.of());
     verifyNoInteractions(monitor);
@@ -78,8 +85,8 @@ public class TmfCatalogEventControllerTest {
 
   @Test
   void blankBodyIsAuditedAsEmptyNotification() {
-    assertDoesNotThrow(() -> controller.onEvent(""));
-    assertDoesNotThrow(() -> controller.onEvent(" \n\t "));
+    assertDoesNotThrow(() -> controller.onEvent(SECRET, ""));
+    assertDoesNotThrow(() -> controller.onEvent(SECRET, " \n\t "));
 
     verify(auditor, times(2)).audit(Map.of());
     verifyNoInteractions(monitor);
@@ -87,7 +94,7 @@ public class TmfCatalogEventControllerTest {
 
   @Test
   void malformedBodyIsSwallowedAndNeverAudited() {
-    assertDoesNotThrow(() -> controller.onEvent("{\"eventType\":"));
+    assertDoesNotThrow(() -> controller.onEvent(SECRET, "{\"eventType\":"));
 
     verify(auditor, never()).audit(anyMap());
     verify(monitor).warning(anyString(), any(IllegalArgumentException.class));
@@ -95,7 +102,7 @@ public class TmfCatalogEventControllerTest {
 
   @Test
   void nonObjectBodyIsSwallowedAndNeverAudited() {
-    assertDoesNotThrow(() -> controller.onEvent("[1,2,2]"));
+    assertDoesNotThrow(() -> controller.onEvent(SECRET, "[1,2,2]"));
 
     verify(auditor, never()).audit(anyMap());
     verify(monitor).warning(anyString(), any(IllegalArgumentException.class));
@@ -106,9 +113,29 @@ public class TmfCatalogEventControllerTest {
     var failure = new IllegalStateException("boom");
     doThrow(failure).when(auditor).audit(anyMap());
 
-    assertDoesNotThrow(() -> controller.onEvent("{\"eventType\":\"ProductOfferingCreateEvent\"}"));
+    assertDoesNotThrow(
+        () -> controller.onEvent(SECRET, "{\"eventType\":\"ProductOfferingCreateEvent\"}"));
 
     verify(auditor).audit(Map.of("eventType", "ProductOfferingCreateEvent"));
     verify(monitor).warning(anyString(), eq(failure));
+  }
+
+  @Test
+  void validEventIsAnsweredWithNoContent() {
+    var response = controller.onEvent(SECRET, "{}");
+
+    assertEquals(204, response.getStatus());
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = {"wrong", "s3cr3", "s3cr3t-and-more"})
+  void eventWithoutTheSecretIsRejectedAndNeverAudited(String providedSecret) {
+    var response =
+        controller.onEvent(providedSecret, "{\"eventType\":\"ProductOfferingCreateEvent\"}");
+
+    assertEquals(401, response.getStatus());
+    verify(auditor, never()).audit(anyMap());
+    verify(monitor).warning(anyString());
   }
 }

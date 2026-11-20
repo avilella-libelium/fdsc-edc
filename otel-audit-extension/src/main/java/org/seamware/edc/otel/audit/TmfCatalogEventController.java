@@ -23,6 +23,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
+import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.core.Response;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Map;
 import org.eclipse.edc.spi.monitor.Monitor;
 
@@ -36,24 +40,44 @@ import org.eclipse.edc.spi.monitor.Monitor;
 @Path("/")
 public class TmfCatalogEventController {
 
+  /** Query parameter carrying the shared secret, added to the callback URL on subscription. */
+  static final String SECRET_PARAM = "secret";
+
   private final TmfCatalogEventAuditor auditor;
   private final ObjectMapper objectMapper;
   private final Monitor monitor;
+  private final byte[] secret;
 
   public TmfCatalogEventController(
-      TmfCatalogEventAuditor auditor, ObjectMapper objectMapper, Monitor monitor) {
+      TmfCatalogEventAuditor auditor, ObjectMapper objectMapper, Monitor monitor, String secret) {
     this.auditor = auditor;
     this.objectMapper = objectMapper;
     this.monitor = monitor;
+    this.secret = secret.getBytes(StandardCharsets.UTF_8);
   }
 
+  /**
+   * Audits a TMForum notification. Requests without the shared secret are rejected, so nobody
+   * reaching the port can forge audit records or pre-claim event ids to have real ones dropped.
+   */
   @POST
-  public void onEvent(String rawBody) {
+  public Response onEvent(@QueryParam(SECRET_PARAM) String providedSecret, String rawBody) {
+    if (!authorized(providedSecret)) {
+      monitor.warning("Otel Audit: rejected a TMForum catalog event without a valid secret");
+      return Response.status(Response.Status.UNAUTHORIZED).build();
+    }
     try {
       auditor.audit(parse(rawBody));
     } catch (RuntimeException e) {
       monitor.warning("Otel Audit: failed to audit TMForum catalog event", e);
     }
+    return Response.noContent().build();
+  }
+
+  private boolean authorized(String providedSecret) {
+    // constant-time comparison, so the secret cannot be guessed from response times
+    return providedSecret != null
+        && MessageDigest.isEqual(secret, providedSecret.getBytes(StandardCharsets.UTF_8));
   }
 
   @SuppressWarnings("unchecked")

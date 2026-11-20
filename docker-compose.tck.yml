@@ -208,7 +208,8 @@ services:
   # -------------------------------------------------------------------------
   # OpenTelemetry Collector - receives the connector audit logs and metrics
   # -------------------------------------------------------------------------
-  # The otel extensions export to http://otel-collector:4318 by default. The
+  # The otel extensions (enabled with EDC_OTEL_ENABLED on the edc service) export
+  # to http://otel-collector:4318 by default. The
   # debug exporter prints every record, inspect them with:
   #   docker compose -f docker-compose.tck.yml logs otel-collector
   # -------------------------------------------------------------------------
@@ -240,6 +241,9 @@ services:
     environment:
       EDC_FS_CONFIG: /app/config/edc.properties
       EDC_LOG_LEVEL: DEBUG
+      # OpenTelemetry is opt-in; the secret authenticates TMForum's catalog callbacks (test value)
+      EDC_OTEL_ENABLED: "true"
+      EDC_OTEL_AUDIT_CATALOG_SECRET: tck-catalog-secret
     ports:
       - "8080:8080"   # Default API
       - "8181:8181"   # Management API

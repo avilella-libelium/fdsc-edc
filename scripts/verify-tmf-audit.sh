@@ -21,6 +21,8 @@
 # reach the connector through the TMF620 hub and are emitted as OpenTelemetry
 # audit logs.
 #
+# Also checks that notifications without the catalog secret are rejected.
+#
 # Requires the TCK stack up to the connector, with a TMForum version that sends
 # TMF620 hub notifications (>= 1.10.1, production runs 1.14.1), e.g.:
 #   TMF_VERSION=1.14.1 docker compose -f docker-compose.tck.yml up --build -d edc
@@ -35,6 +37,8 @@ readonly RUN_ID="$(date +%s)"
 readonly ASSET_ID="AUDIT-ASSET-${RUN_ID}"
 readonly OFFER_ID="AUDIT-CD-${RUN_ID}"
 readonly POLICY_ID="AUDIT-POL-${RUN_ID}"
+readonly FORGED_ID="AUDIT-FORGED-${RUN_ID}"
+readonly CALLBACK_URL="http://edc:8688/tmf-events"
 readonly EXPECTED_SUBSCRIPTIONS=6
 # created, updated, and updated + state_changed when retired
 readonly EXPECTED_RECORDS=4
@@ -83,6 +87,19 @@ audited() {
 
 log "Waiting for the connector to subscribe to the TMForum product catalog hub..."
 wait_for "the TMForum subscriptions" subscribed
+
+# A forged notification for an auditable asset: it must be rejected and never audited
+forged_status() {
+  local query="$1"
+  compose exec -T tmf-init curl -s -o /dev/null -w '%{http_code}' -X POST \
+    -H 'Content-Type: application/json' \
+    -d "{\"eventId\":\"forged-${RUN_ID}${query}\",\"eventType\":\"ProductSpecificationCreateEvent\",\"event\":{\"productSpecification\":{\"id\":\"urn:ngsi-ld:product-specification:${FORGED_ID}\",\"externalId\":\"${FORGED_ID}\",\"productSpecCharacteristic\":[{\"id\":\"upstreamAddress\"}]}}}" \
+    "${CALLBACK_URL}${query}"
+}
+
+log "Sending forged catalog notifications without a valid secret..."
+NO_SECRET_STATUS="$(forged_status "")"
+WRONG_SECRET_STATUS="$(forged_status "?secret=wrong")"
 
 log "Creating, updating and retiring ${ASSET_ID} and ${OFFER_ID} in TMForum..."
 compose exec -T \
@@ -147,6 +164,9 @@ check "records with the updated contract policy" \
   "$(records_for catalog.policy.id "${POLICY_ID}-2")" 3
 check "records with the initial contract policy" \
   "$(records_for catalog.policy.id "${POLICY_ID}-1")" 1
+check "forged notification without secret answered 401" "${NO_SECRET_STATUS}" 401
+check "forged notification with a wrong secret answered 401" "${WRONG_SECRET_STATUS}" 401
+check "forged asset audit records" "$(records_for catalog.asset.id "${FORGED_ID}")" 0
 
 if [ "${failures}" -gt 0 ]; then
   log "${failures} check(s) failed. Inspect: docker compose -f docker-compose.tck.yml logs otel-collector"

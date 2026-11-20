@@ -16,6 +16,7 @@
  */
 package org.seamware.edc.otel;
 
+import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.logs.Logger;
 import io.opentelemetry.api.metrics.Meter;
 import io.opentelemetry.exporter.otlp.http.logs.OtlpHttpLogRecordExporter;
@@ -50,6 +51,9 @@ import org.eclipse.edc.spi.system.configuration.Config;
  * settings. The SDK is not registered as global and ignores {@code OTEL_LOGS_EXPORTER} and {@code
  * OTEL_METRICS_EXPORTER}: those only configure the OpenTelemetry Java agent, and disablilng the
  * agent logs must not disable the audit logs.
+ *
+ * <p>Telemetry is opt-in ({@value #ENABLED_SETTING}): when disabled, no-op instances are
+ * registered, so nothing is exported and the other OpenTelemetry extensions stay idle.
  */
 @Provides({Logger.class, Meter.class})
 @Extension(value = OtelCoreExtension.NAME)
@@ -59,6 +63,11 @@ public class OtelCoreExtension implements ServiceExtension {
 
   /** EDC setting holding the id of this connector, emitted as is (DID or not). */
   public static final String PARTICIPANT_ID_SETTING = "edc.participant.id";
+
+  /** EDC setting that turns all OpenTelemetry extensions on. */
+  public static final String ENABLED_SETTING = "edc.otel.enabled";
+
+  private static final String DEFAULT_ENABLED = "false";
 
   /** Instrumentation scope of the audit log records, shared with participant-edc-connector. */
   static final String AUDIT_SCOPE_NAME = "edc-audit";
@@ -83,6 +92,13 @@ public class OtelCoreExtension implements ServiceExtension {
   @Override
   public void initialize(ServiceExtensionContext context) {
     monitor = context.getMonitor();
+    if (!config.enabled()) {
+      var noop = OpenTelemetry.noop();
+      context.registerService(Logger.class, noop.getLogsBridge().get(AUDIT_SCOPE_NAME));
+      context.registerService(Meter.class, noop.getMeter(METRICS_SCOPE_NAME));
+      monitor.info("Otel Core: disabled via " + ENABLED_SETTING + ", no telemetry is exported");
+      return;
+    }
     var exportConfig = resolveExportConfig();
     var resource =
         OtlpExportConfig.resource(
@@ -172,6 +188,14 @@ public class OtelCoreExtension implements ServiceExtension {
         config.edcMetricsEndpoint());
   }
 
+  /**
+   * Whether telemetry is enabled ({@value #ENABLED_SETTING}). The other OpenTelemetry extensions
+   * check it to stay idle, and not open the TMForum callback port, when it is disabled.
+   */
+  public static boolean isEnabled(Config config) {
+    return config.getBoolean(ENABLED_SETTING, Boolean.parseBoolean(DEFAULT_ENABLED));
+  }
+
   /** Id of this connector from {@value #PARTICIPANT_ID_SETTING}, or {@code null} when blank. */
   public static String participantId(Config config) {
     var value = config.getString(PARTICIPANT_ID_SETTING, null);
@@ -197,6 +221,13 @@ public class OtelCoreExtension implements ServiceExtension {
   /** Exporter and resource settings, grouped as EDC injects them. */
   @Settings
   record OtelCoreConfig(
+      @Setting(
+              key = ENABLED_SETTING,
+              description =
+                  "Enables the OpenTelemetry audit logs and business metrics. When disabled"
+                      + " nothing is exported",
+              defaultValue = DEFAULT_ENABLED)
+          boolean enabled,
       @Setting(
               key = "edc.otel.service.namespace",
               description =

@@ -27,6 +27,7 @@ import org.eclipse.edc.runtime.metamodel.annotation.Settings;
 import org.eclipse.edc.spi.event.EventRouter;
 import org.eclipse.edc.spi.system.ServiceExtension;
 import org.eclipse.edc.spi.system.ServiceExtensionContext;
+import org.seamware.edc.otel.OtelCoreExtension;
 
 /**
  * Registers a {@link BusinessMetricsEventSubscriber} that records OpenTelemetry business metrics
@@ -54,6 +55,10 @@ public class OtelBusinessMetricsExtension implements ServiceExtension {
   @Override
   public void initialize(ServiceExtensionContext context) {
     var monitor = context.getMonitor();
+    if (!OtelCoreExtension.isEnabled(context.getConfig())) {
+      monitor.info("Otel Metrics: disabled via " + OtelCoreExtension.ENABLED_SETTING);
+      return;
+    }
     if (!config.enabled()) {
       monitor.info("Otel Metrics: disabled via edc.otel.metrics.business.enabled");
       return;

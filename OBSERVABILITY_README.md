@@ -10,7 +10,9 @@ configure when deploying the connector and how to check that the telemetry arriv
 | `otel-audit-extension`    | Audit log records for contract negotiations, transfer processes and catalog changes made in TMForum |
 | `otel-business-metrics`   | Counters and histograms for negotiation and transfer lifecycles              |
 
-All three modules ship in both images and are **enabled by default**. They only observe EDC
+All three modules ship in both images and are **disabled by default**: set
+`edc.otel.enabled=true` (env `EDC_OTEL_ENABLED`) to turn them on. While disabled nothing is exported
+and the TMForum callback port is not opened. They only observe EDC
 events: they never read or write the stores, and a telemetry failure never breaks a negotiation
 or a transfer.
 
@@ -53,12 +55,13 @@ default.
 
 | Key | Env variable | Default | Description |
 |-----|--------------|---------|-------------|
+| `edc.otel.enabled` | `EDC_OTEL_ENABLED` | `false` | Turns all three modules on. While `false`, no telemetry is exported and every other setting in this document is ignored |
 | `edc.otel.logs.endpoint` | `EDC_OTEL_LOGS_ENDPOINT` | — | Full logs endpoint, used as is. Overrides everything below |
 | `edc.otel.metrics.endpoint` | `EDC_OTEL_METRICS_ENDPOINT` | — | Full metrics endpoint, used as is. Overrides everything below |
 | `otel.exporter.otlp.endpoint` | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://otel-collector:4318` (`:4317` for gRPC) | Base endpoint for both signals |
 | `otel.exporter.otlp.logs.endpoint` | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | — | Full logs endpoint, used as is |
 | `otel.exporter.otlp.metrics.endpoint` | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | — | Full metrics endpoint, used as is |
-| `otel.exporter.otlp.protocol` | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` | `http/protobuf` or `grpc`. Any other value stops the connector at startup |
+| `otel.exporter.otlp.protocol` | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` | `http/protobuf` or `grpc`. Any other value logs a warning and falls back to `http/protobuf` |
 | `otel.service.name` | `OTEL_SERVICE_NAME` | `fdsc-edc` | `service.name` resource attribute |
 | `otel.resource.attributes` | `OTEL_RESOURCE_ATTRIBUTES` | — | Extra resource attributes, `key=value,key=value` |
 | `edc.otel.service.namespace` | `EDC_OTEL_SERVICE_NAMESPACE` | — | `service.namespace` resource attribute. Omitted when not set |
@@ -232,13 +235,16 @@ the connector back for each change, and the connector turns each call into an au
 | Key | Default | Description |
 |-----|---------|-------------|
 | `edc.otel.audit.catalog.enabled` (env `EDC_OTEL_AUDIT_CATALOG_ENABLED`) | `true` | Turns catalog audit on or off. Independent of `edc.otel.audit.enabled` |
+| `edc.otel.audit.catalog.secret` (env `EDC_OTEL_AUDIT_CATALOG_SECRET`) | — | **Required.** Shared secret added to the callback URL as `?secret=…`; TMForum sends it back on every notification, and calls without it are rejected with `401`. Without it catalog audit is skipped with a warning. Pass it from a secret store (e.g. a Kubernetes Secret), never commit it. It is never logged, but it is stored in TMForum as part of the hub subscription |
 | `edc.otel.audit.catalog.callback-url` | computed | URL that TMForum calls. If it is not set, it is `http://<edc.hostname>:<web.http.tmfevents.port><web.http.tmfevents.path>`. If neither this nor `edc.hostname` is set, catalog audit is skipped with a warning |
 | `web.http.tmfevents.port` (env `WEB_HTTP_TMFEVENTS_PORT`) | `8688` | Port where the connector listens for TMForum callbacks |
 | `web.http.tmfevents.path` (env `WEB_HTTP_TMFEVENTS_PATH`) | `/tmf-events` | Path where the connector listens for TMForum callbacks |
 | `edc.otel.audit.catalog.retry-interval` | `30` | **Seconds** between attempts when a hub subscription fails |
 | `edc.otel.audit.catalog.dedup-cache.size` | `10000` | Number of TMForum events remembered in memory, used to drop duplicate deliveries |
 
-With the defaults and `edc.hostname=fdsc-edc`, the callback is `http://fdsc-edc:8688/tmf-events`.
+With the defaults and `edc.hostname=fdsc-edc`, the callback is
+`http://fdsc-edc:8688/tmf-events?secret=<secret>`. If the secret changes, the subscriptions
+registered with the old one stay in TMForum and their calls are rejected: delete them from the hub.
 
 ### Prerequisites
 
@@ -249,6 +255,7 @@ With the defaults and `edc.hostname=fdsc-edc`, the callback is `http://fdsc-edc:
    Otel Audit: catalog audit skipped, it requires tmfExtension.enabled=true
    Otel Audit: catalog audit skipped, tmfExtension.productCatalogApi not set
    ```
+   It is also skipped, with a warning, when `edc.otel.audit.catalog.secret` is not set.
 2. **TMForum can reach the connector at the callback URL.** The `tmfevents` port (default `8688`)
    must be exposed by the connector's Service/container. No NetworkPolicy, firewall or ingress rule
    may block traffic from TMForum to that host and port. This was checked in production
@@ -344,8 +351,9 @@ Notes:
 `docker-compose.tck.yml` includes an `otel-collector` service (config:
 [`config/tck/otel-collector.yaml`](config/tck/otel-collector.yaml)). It receives OTLP/HTTP on
 `4318` and prints everything with the `debug` exporter: log records in full (`verbosity: detailed`),
-metrics as a summary (`verbosity: basic`). The connector uses its default endpoint
-(`http://otel-collector:4318`), so no OTLP setting is needed.
+metrics as a summary (`verbosity: basic`). The `edc` service sets `EDC_OTEL_ENABLED=true` and a test
+catalog secret, and uses the default endpoint (`http://otel-collector:4318`), so no OTLP setting is
+needed.
 
 ```bash
 # Start the stack. TMF_VERSION=1.14.1 is needed for catalog audit:
@@ -422,6 +430,7 @@ code on failure.
 
 | Check | How |
 |-------|-----|
+| Telemetry turned off | `Otel Core: disabled via edc.otel.enabled`. Set `EDC_OTEL_ENABLED=true` |
 | Where the connector sends them | Startup line `Otel Core: exporting as service … logs to …`. Wrong host/port, or a missing `/v1/logs` on an explicit HTTP endpoint (`edc.otel.logs.endpoint`, `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`) |
 | Protocol mismatch | `grpc` against port 4318 or `http/protobuf` against 4317. Set `OTEL_EXPORTER_OTLP_PROTOCOL` to match the collector receiver |
 | Audit turned off | `Otel Audit: negotiation/transfer audit disabled via edc.otel.audit.enabled` |
@@ -446,7 +455,8 @@ Most likely causes first:
 
 1. **`tmfExtension.enabled` is not `true`**, or `tmfExtension.productCatalogApi` is not set. Look for
    `Otel Audit: catalog audit skipped, …` at startup. It is also skipped when neither `edc.hostname`
-   nor `edc.otel.audit.catalog.callback-url` is set.
+   nor `edc.otel.audit.catalog.callback-url` is set, or when `edc.otel.audit.catalog.secret` is not
+   set.
 2. **TMForum cannot reach the connector.** The subscriptions succeed (that is connector → TMForum),
    but the callbacks never arrive (TMForum → connector). Check that:
    - the callback URL in the startup line resolves **from inside TMForum's network** (`edc.hostname`
@@ -454,14 +464,17 @@ Most likely causes first:
      `edc.otel.audit.catalog.callback-url`;
    - the `tmfevents` port (default 8688) is exposed by the container/Service;
    - no NetworkPolicy/firewall blocks it. Test it from the TMForum pod:
-     `curl -i -X POST -H 'Content-Type: application/json' -d '{}' <callback-url>` must answer
-     `204`.
-3. **TMForum is older than 1.10.1.** Subscriptions are accepted but notifications are never sent.
+     `curl -i -X POST -H 'Content-Type: application/json' -d '{}' '<callback-url>?secret=<secret>'`
+     must answer `204`.
+3. **Callbacks are rejected.** `Otel Audit: rejected a TMForum catalog event without a valid secret`:
+   the subscriptions in TMForum carry an old secret. Delete them from the hub and restart the
+   connector so it registers them again.
+4. **TMForum is older than 1.10.1.** Subscriptions are accepted but notifications are never sent.
    Upgrade (1.14.1 is known to work, avoid 1.18.x).
-4. **Subscriptions never complete.** `could not subscribe to TMForum … retrying in 30s` keeps
+5. **Subscriptions never complete.** `could not subscribe to TMForum … retrying in 30s` keeps
    repeating: the hub (`<productCatalogApi>/hub`) cannot be reached or answers with an error.
-5. **Catalog audit turned off**: `Otel Audit: catalog audit disabled via edc.otel.audit.catalog.enabled`.
-6. **Callbacks arrive but nothing is exported.** Look for `Otel Audit: failed to audit TMForum catalog
+6. **Catalog audit turned off**: `Otel Audit: catalog audit disabled via edc.otel.audit.catalog.enabled`.
+7. **Callbacks arrive but nothing is exported.** Look for `Otel Audit: failed to audit TMForum catalog
    event` or `… without entity id`. The connector always answers `204` to TMForum, so TMForum
    shows no error even in this case.
 

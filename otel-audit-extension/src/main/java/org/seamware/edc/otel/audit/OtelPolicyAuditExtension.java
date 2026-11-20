@@ -44,6 +44,8 @@ public class OtelPolicyAuditExtension implements ServiceExtension {
 
   public static final String NAME = "OpenTelemetry Policy Audit";
 
+  private static final String POLICY_ENABLED_SETTING = "edc.otel.audit.policy.enabled";
+
   @Configuration private PolicyAuditConfig config;
 
   @Inject private ContractValidationService contractValidationService;
@@ -62,10 +64,13 @@ public class OtelPolicyAuditExtension implements ServiceExtension {
   @Override
   public void initialize(ServiceExtensionContext context) {
     var monitor = context.getMonitor();
-    if (!config.enabled()) {
+    var otelEnabled = OtelCoreExtension.isEnabled(context.getConfig());
+    if (!otelEnabled || !config.enabled()) {
       // this extension provides the service, so it registers the original one unchanged
       context.registerService(ContractValidationService.class, contractValidationService);
-      monitor.info("Otel Audit: policy audit disabled via edc.otel.audit.policy.enabled");
+      monitor.info(
+          "Otel Audit: policy audit disabled via "
+              + (otelEnabled ? POLICY_ENABLED_SETTING : OtelCoreExtension.ENABLED_SETTING));
       return;
     }
 
@@ -96,7 +101,7 @@ public class OtelPolicyAuditExtension implements ServiceExtension {
   @Settings
   record PolicyAuditConfig(
       @Setting(
-              key = "edc.otel.audit.policy.enabled",
+              key = POLICY_ENABLED_SETTING,
               description =
                   "Enables OpenTelemetry audit logs for policy evaluations and rejected requests",
               defaultValue = "true")

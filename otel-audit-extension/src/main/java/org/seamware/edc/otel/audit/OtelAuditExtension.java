@@ -17,6 +17,8 @@
 package org.seamware.edc.otel.audit;
 
 import io.opentelemetry.api.logs.Logger;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.concurrent.Executors;
 import okhttp3.OkHttpClient;
@@ -58,6 +60,8 @@ public class OtelAuditExtension implements ServiceExtension {
   private static final String TMF_PRODUCT_CATALOG_API_SETTING = "tmfExtension.productCatalogApi";
   private static final String HOSTNAME_SETTING = "edc.hostname";
   private static final String CALLBACK_URL_SETTING = "edc.otel.audit.catalog.callback-url";
+  // no hyphen, so it can be set from an environment variable (e.g. a Kubernetes Secret)
+  private static final String CALLBACK_SECRET_SETTING = "edc.otel.audit.catalog.secret";
 
   @Setting(
       key = "edc.otel.audit.enabled",
@@ -93,6 +97,14 @@ public class OtelAuditExtension implements ServiceExtension {
               + " Catalog audit is skipped when neither this nor edc.hostname is set",
       required = false)
   private String catalogCallbackUrl;
+
+  @Setting(
+      key = CALLBACK_SECRET_SETTING,
+      description =
+          "Shared secret added to the callback URL and checked on every TMForum notification."
+              + " Catalog audit is skipped when it is not set",
+      required = false)
+  private String catalogCallbackSecret;
 
   @Setting(
       key = "edc.otel.audit.catalog.retry-interval",
@@ -132,6 +144,10 @@ public class OtelAuditExtension implements ServiceExtension {
   @Override
   public void initialize(ServiceExtensionContext context) {
     var monitor = context.getMonitor();
+    if (!OtelCoreExtension.isEnabled(context.getConfig())) {
+      monitor.info("Otel Audit: disabled via " + OtelCoreExtension.ENABLED_SETTING);
+      return;
+    }
     var participantId = OtelCoreExtension.participantId(context.getConfig());
     if (enabled) {
       var subscriber =
@@ -195,6 +211,15 @@ public class OtelAuditExtension implements ServiceExtension {
               + CALLBACK_URL_SETTING);
       return;
     }
+    if (catalogCallbackSecret == null || catalogCallbackSecret.isBlank()) {
+      // without it anyone reaching the port could forge catalog audit records
+      monitor.warning(
+          "Otel Audit: catalog audit skipped, "
+              + CALLBACK_SECRET_SETTING
+              + " must be set to authenticate the TMForum callbacks");
+      return;
+    }
+    var secret = catalogCallbackSecret.trim();
 
     var auditor =
         new TmfCatalogEventAuditor(
@@ -206,7 +231,7 @@ public class OtelAuditExtension implements ServiceExtension {
             tmfEventsApiConfiguration.path()));
     webService.registerResource(
         TMF_EVENTS_CONTEXT,
-        new TmfCatalogEventController(auditor, typeManager.getMapper(), monitor));
+        new TmfCatalogEventController(auditor, typeManager.getMapper(), monitor, secret));
 
     var executor =
         Executors.newScheduledThreadPool(
@@ -223,8 +248,9 @@ public class OtelAuditExtension implements ServiceExtension {
             monitor,
             executor,
             productCatalogApi,
-            callbackUrl,
+            withSecret(callbackUrl, secret),
             catalogRetryInterval);
+    // the secret is never logged
     monitor.info("Otel Audit: catalog audit via TMForum notifications, callback " + callbackUrl);
   }
 
@@ -240,6 +266,16 @@ public class OtelAuditExtension implements ServiceExtension {
     return String.format(
         "http://%s:%d%s",
         hostname.trim(), tmfEventsApiConfiguration.port(), tmfEventsApiConfiguration.path());
+  }
+
+  /** Adds the secret as a query parameter, which TMForum sends back on every notification. */
+  static String withSecret(String callbackUrl, String secret) {
+    var separator = callbackUrl.contains("?") ? "&" : "?";
+    return callbackUrl
+        + separator
+        + TmfCatalogEventController.SECRET_PARAM
+        + "="
+        + URLEncoder.encode(secret, StandardCharsets.UTF_8);
   }
 
   @Settings
