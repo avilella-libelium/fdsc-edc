@@ -272,10 +272,10 @@ public class TmfCatalogEventAuditorTest {
   }
 
   private static Map<String, Object> notification(
-      String eventiId, String eventType, String payloadName, Map<String, Object> entity) {
+      String eventId, String eventType, String payloadName, Map<String, Object> entity) {
     return Map.<String, Object>of(
         "eventId",
-        eventiId,
+        eventId,
         "eventType",
         eventType,
         "eventTime",

@@ -25,7 +25,7 @@ import java.util.Set;
  * events do not carry the previous state, so this bounded LRU is the only source for it. Entries
  * are dropped once a final state is reached.
  *
- * <p>Each subscriber must own its instance: EDC dispatches async subscribers independtly, so a
+ * <p>Each subscriber must own its instance: EDC dispatches async subscribers independently, so a
  * shared instance would make one subscriber's view depend on the other's timing.
  */
 public class EntityLifecycleTracker {
@@ -34,7 +34,7 @@ public class EntityLifecycleTracker {
    * @param previousState last state seen before this one, {@code null} if the entity is new to us
    * @param firstState first state seen for the entity (this one if it is new)
    * @param firstSeenAt epoch millis of the first event seen for the entity
-   * @param isFinal wheter this state ends the entity lifecycle
+   * @param isFinal whether this state ends the entity lifecycle
    */
   public record Transition(
       String previousState, String firstState, long firstSeenAt, boolean isFinal) {}

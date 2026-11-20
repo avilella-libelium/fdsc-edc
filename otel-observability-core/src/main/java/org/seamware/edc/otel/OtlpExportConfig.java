@@ -28,7 +28,7 @@ import java.util.Map;
  *
  * <p>Explicit EDC settings win over the standard OpenTelemetry variables ({@code
  * OTEL_EXPORTER_OTLP_*}, {@code OTEL_SERVICE_NAME}, {@code OTEL_RESOURCE_ATTRIBUTES}), which win
- * over the defaults. A deploymet configured only with the standart variables therefore works
+ * over the defaults. A deployment configured only with the standard variables therefore works
  * without any EDC-specific setting.
  */
 public record OtlpExportConfig(Protocol protocol, String logsEndpoint, String metricsEndpoint) {
@@ -59,7 +59,7 @@ public record OtlpExportConfig(Protocol protocol, String logsEndpoint, String me
    *
    * @param protocol {@code OTEL_EXPORTER_OTLP_PROTOCOL}: {@code http_protobuf} (default) or {@code
    *     grpc}
-   * @param endpoint {@code OTEL_EXPORTER_OTLP_ENDPOINT}: base endpoint shared by all signals. Wth
+   * @param endpoint {@code OTEL_EXPORTER_OTLP_ENDPOINT}: base endpoint shared by all signals. With
    *     http/protobuf the signal path ({@code /v1/logs}, {@code /v1/metrics}) is appended
    * @param logsEndpoint {@code OTEL_EXPORTER_OTLP_LOGS_ENDPOINT}, used as is
    * @param metricsEndpoint {@code OTEL_EXPORTER_OTLP_METRICS_ENDPOINT}, used as is
@@ -93,7 +93,7 @@ public record OtlpExportConfig(Protocol protocol, String logsEndpoint, String me
   /**
    * Builds the resource attached to every log record and metric.
    *
-   * @param ServiceName {@code OTEL_SERVICE_NAME}, takes precedence over a {@code service.name}
+   * @param serviceName {@code OTEL_SERVICE_NAME}, takes precedence over a {@code service.name}
    *     entry in {@code resourceAttributes}
    * @param resourceAttributes {@code OTEL_RESOURCE_ATTRIBUTES}: comma separated {@code key=value}
    *     pairs

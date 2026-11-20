@@ -45,7 +45,7 @@ import org.eclipse.edc.spi.monitor.Monitor;
  * against duplicate audit records if this connector ever runs with more than one replica.
  *
  * <p>Product specifications are audited as assets and product offerings as contract definitions,
- * using the TMForum externalId as entity id. Event types and attribute names follows the catalog
+ * using the TMForum externalId as entity id. Event types and attribute names follow the catalog
  * audit logs of participant-edc-connector ({@code AssetCreated}, {@code catalog.asset.id}...); the
  * original TMForum event type is kept in {@code tmf.event.type}. Deletions are not covered: the
  * marketplace retires entities through lifecycleStatus instead of deleting them.
@@ -66,7 +66,7 @@ public class TmfCatalogEventAuditor {
   static final String ATTR_TMF_SPECIFICATION_ID = "tmf.product_specification.id";
   static final String ATTR_TMF_EVENT_TYPE = "tmf.event.type";
 
-  // shared with particioant-edc-connector
+  // shared with participant-edc-connector
   static final String ATTR_ASSET_ID = "catalog.asset.id";
   static final String ATTR_DEFINITION_ID = "catalog.definition.id";
   static final String ATTR_CONTRACT_POLICY_ID = "catalog.policy.id";
