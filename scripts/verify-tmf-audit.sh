@@ -105,7 +105,7 @@ call() {
 }
 
 SPEC=$(call -X POST "$C/productSpecification" \
-  -d "{\"name\":\"$ASSET_ID\",\"externalId\":\"$ASSET_ID\",\"@schemaLocation\":\"$SL\",\"lifecycleStatus\":\"Active\"}" \
+  -d "{\"name\":\"$ASSET_ID\",\"externalId\":\"$ASSET_ID\",\"@schemaLocation\":\"$SL\",\"lifecycleStatus\":\"Active\",\"productSpecCharacteristic\":[{\"id\":\"upstreamAddress\",\"name\":\"upstreamAddress\",\"valueType\":\"upstreamAddress\",\"productSpecCharacteristicValue\":[{\"isDefault\":true,\"value\":{\"value\":\"http://test-upstream.local\"}}]}]}" \
   | grep -o '"id":"urn:ngsi-ld:product-specification:[^"]*"' | head -1 | cut -d'"' -f4)
 sleep 2
 call -o /dev/null -X PATCH "$C/productSpecification/$SPEC" -d "{\"name\":\"$ASSET_ID-renamed\"}"
