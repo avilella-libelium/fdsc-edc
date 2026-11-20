@@ -78,6 +78,21 @@ public class TmfCatalogEventAuditor {
   static final String CONTRACT_POLICY_KEY = "contractPolicy";
   static final String ACCESS_POLICY_KEY = "accessPolicy";
   static final String UID_KEY = "http://www.w3.org/ns/odrl/2/uid";
+  static final String UPSTREAM_ADDRESS_KEY = "upstreamAddress";
+
+  // TMF620 notification and entity fields
+  private static final String FIELD_EVENT_TYPE = "eventType";
+  private static final String FIELD_EVENT = "event";
+  private static final String FIELD_EVENT_ID = "eventId";
+  private static final String FIELD_EVENT_TIME = "eventTime";
+  private static final String FIELD_ID = "id";
+  private static final String FIELD_EXTERNAL_ID = "externalId";
+  private static final String FIELD_LAST_UPDATE = "lastUpdate";
+  private static final String FIELD_LIFECYCLE_STATUS = "lifecycleStatus";
+  private static final String FIELD_PRODUCT_SPECIFICATION = "productSpecification";
+  private static final String FIELD_PRODUCT_SPEC_CHARACTERISTIC = "productSpecCharacteristic";
+  private static final String FIELD_PRODUCT_OFFERING_TERM = "productOfferingTerm";
+  private static final String FIELD_NAME = "name";
 
   private static final Map<String, String> ENTITY_DOMAINS =
       Map.of("ProductSpecification", DOMAIN_ASSET, "ProductOffering", DOMAIN_CONTRACT_DEFINITION);
@@ -131,17 +146,26 @@ public class TmfCatalogEventAuditor {
   }
 
   public void audit(Map<String, Object> notification) {
-    var eventType = asString(notification.get("eventType"));
+    var eventType = asString(notification.get(FIELD_EVENT_TYPE));
     var kind = EventKind.of(eventType);
     if (kind == null) {
       monitor.debug("Otel Audit: ignoring TMForum event " + eventType);
       return;
     }
 
-    var entity = asMap(asMap(notification.get("event")).get(kind.payloadName()));
-    var tmfId = asString(entity.get("id"));
+    var entity = asMap(asMap(notification.get(FIELD_EVENT)).get(kind.payloadName()));
+    var tmfId = asString(entity.get(FIELD_ID));
     if (tmfId == null) {
       monitor.warning("Otel Audit: TMForum event " + eventType + " without entity id");
+      return;
+    }
+    if (!reachableViaDsp(kind.domain(), entity)) {
+      monitor.debug(
+          "Otel Audit: ignoring TMForum event "
+              + eventType
+              + " for "
+              + tmfId
+              + ", the entity is not usable through DSP");
       return;
     }
 
@@ -149,8 +173,8 @@ public class TmfCatalogEventAuditor {
     // Prefer the notification-level eventId (TMF620 Common notification schema); fall back to
     // entity lastUpdate, which TMF620 does not mandate, so a notification missing both is never
     // deduped (better a rare double-audit than silently dropping a real change).
-    var eventId = asString(notification.get("eventId"));
-    var lastUpdate = asString(entity.get("lastUpdate"));
+    var eventId = asString(notification.get(FIELD_EVENT_ID));
+    var lastUpdate = asString(entity.get(FIELD_LAST_UPDATE));
     var dedupKey =
         eventId != null
             ? "id:" + eventId
@@ -159,7 +183,7 @@ public class TmfCatalogEventAuditor {
       return;
     }
 
-    var externalId = asString(entity.get("externalId"));
+    var externalId = asString(entity.get(FIELD_EXTERNAL_ID));
     var edcEventType =
         DOMAIN_EVENT_PREFIXES.get(kind.domain()) + ACTION_EVENT_SUFFIXES.get(kind.action());
     var attributes =
@@ -171,14 +195,14 @@ public class TmfCatalogEventAuditor {
             .put(ATTR_SOURCE, SOURCE_TMFORUM)
             .put(ATTR_TMF_ID, tmfId);
     putIfPresent(attributes, DOMAIN_ID_ATTRIBUTES.get(kind.domain()), externalId);
-    putIfPresent(attributes, ATTR_EVENT_ID, asString(notification.get("eventId")));
+    putIfPresent(attributes, ATTR_EVENT_ID, asString(notification.get(FIELD_EVENT_ID)));
     putIfPresent(attributes, ATTR_PARTICIPANT_ID, participantId);
-    putIfPresent(attributes, ATTR_LIFECYCLE_STATUS, asString(entity.get("lifecycleStatus")));
+    putIfPresent(attributes, ATTR_LIFECYCLE_STATUS, asString(entity.get(FIELD_LIFECYCLE_STATUS)));
     if (DOMAIN_CONTRACT_DEFINITION.equals(kind.domain())) {
       putIfPresent(
           attributes,
           ATTR_TMF_SPECIFICATION_ID,
-          asString(asMap(entity.get("productSpecification")).get("id")));
+          asString(asMap(entity.get(FIELD_PRODUCT_SPECIFICATION)).get(FIELD_ID)));
       contractDefinitionTerm(entity)
           .ifPresent(
               term -> {
@@ -200,7 +224,7 @@ public class TmfCatalogEventAuditor {
   }
 
   private Instant eventTime(Map<String, Object> notification) {
-    var value = asString(notification.get("eventTime"));
+    var value = asString(notification.get(FIELD_EVENT_TIME));
     if (value != null) {
       try {
         return Instant.parse(value);
@@ -211,14 +235,38 @@ public class TmfCatalogEventAuditor {
     return clock.instant();
   }
 
+  /**
+   * Whether TMFEdcMapper would expose the entity through DSP: a product specification needs an
+   * {@code upstreamAddress} characteristic, a product offering a contract definition term with both
+   * the contract and the access policy. Entities that never reach DSP are not audited.
+   */
+  private static boolean reachableViaDsp(String domain, Map<String, Object> entity) {
+    if (DOMAIN_ASSET.equals(domain)) {
+      return entity.get(FIELD_PRODUCT_SPEC_CHARACTERISTIC) instanceof List<?> characteristics
+          && characteristics.stream()
+              .map(TmfCatalogEventAuditor::asMap)
+              .anyMatch(
+                  characteristic -> UPSTREAM_ADDRESS_KEY.equals(characteristic.get(FIELD_ID)));
+    }
+    if (DOMAIN_CONTRACT_DEFINITION.equals(domain)) {
+      return contractDefinitionTerm(entity)
+          .filter(
+              term ->
+                  policyUid(term, CONTRACT_POLICY_KEY) != null
+                      && policyUid(term, ACCESS_POLICY_KEY) != null)
+          .isPresent();
+    }
+    return true;
+  }
+
   private static Optional<Map<String, Object>> contractDefinitionTerm(
       Map<String, Object> offering) {
-    if (!(offering.get("productOfferingTerm") instanceof List<?> terms)) {
+    if (!(offering.get(FIELD_PRODUCT_OFFERING_TERM) instanceof List<?> terms)) {
       return Optional.empty();
     }
     return terms.stream()
         .map(TmfCatalogEventAuditor::asMap)
-        .filter(term -> TERM_NAME_CONTRACT_DEFINITION.equals(term.get("name")))
+        .filter(term -> TERM_NAME_CONTRACT_DEFINITION.equals(term.get(FIELD_NAME)))
         .findFirst();
   }
 

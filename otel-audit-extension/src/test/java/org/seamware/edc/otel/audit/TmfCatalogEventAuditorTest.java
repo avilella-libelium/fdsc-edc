@@ -161,7 +161,69 @@ public class TmfCatalogEventAuditorTest {
     assertEquals(0, exporter.getFinishedLogRecordItems().size());
   }
 
+  @Test
+  void specificationWithoutUpstreamAddressIsNotAudited() {
+    var characteristics = List.of(Map.of("id", "endpointDescription"));
+    auditor.audit(
+        notification(
+            "ProductSpecificationCreateEvent",
+            "productSpecification",
+            spec("t1", characteristics)));
+    auditor.audit(
+        notification(
+            "evt-2",
+            "ProductSpecificationCreateEvent",
+            "productSpecification",
+            spec("t2", List.of())));
+
+    assertEquals(0, exporter.getFinishedLogRecordItems().size());
+  }
+
+  @Test
+  void offeringWithoutContractDefinitionTermIsNotAudited() {
+    var otherTerm = Map.<String, Object>of("name", "other");
+    auditor.audit(
+        notification(
+            "ProductOfferingCreateEvent", "productOffering", offering("t1", "Active", otherTerm)));
+
+    assertEquals(0, exporter.getFinishedLogRecordItems().size());
+  }
+
+  @Test
+  void offeringWithoutPoliciesIsNotAudited() {
+    var termWithoutPolicies =
+        Map.<String, Object>of("name", TmfCatalogEventAuditor.TERM_NAME_CONTRACT_DEFINITION);
+    auditor.audit(
+        notification(
+            "ProductOfferingCreateEvent",
+            "productOffering",
+            offering("t1", "Active", termWithoutPolicies)));
+
+    assertEquals(0, exporter.getFinishedLogRecordItems().size());
+  }
+
+  @Test
+  void offeringWithOnlyOnePolicyIsNotAudited() {
+    var termWithContractPolicyOnly =
+        Map.<String, Object>of(
+            "name",
+            TmfCatalogEventAuditor.TERM_NAME_CONTRACT_DEFINITION,
+            TmfCatalogEventAuditor.CONTRACT_POLICY_KEY,
+            Map.of(TmfCatalogEventAuditor.UID_KEY, "P-CONTRACT"));
+    auditor.audit(
+        notification(
+            "ProductOfferingCreateEvent",
+            "productOffering",
+            offering("t1", "Active", termWithContractPolicyOnly)));
+
+    assertEquals(0, exporter.getFinishedLogRecordItems().size());
+  }
+
   private static Map<String, Object> spec(String lastUpdate) {
+    return spec(lastUpdate, List.of(Map.of("id", TmfCatalogEventAuditor.UPSTREAM_ADDRESS_KEY)));
+  }
+
+  private static Map<String, Object> spec(String lastUpdate, List<?> characteristics) {
     return Map.<String, Object>of(
         "id",
         SPEC_ID,
@@ -170,7 +232,9 @@ public class TmfCatalogEventAuditorTest {
         "lifecycleStatus",
         "Active",
         "lastUpdate",
-        lastUpdate);
+        lastUpdate,
+        "productSpecCharacteristic",
+        characteristics);
   }
 
   private static Map<String, Object> offering(String lastUpdate, String lifecycleStatus) {
@@ -182,6 +246,11 @@ public class TmfCatalogEventAuditorTest {
             Map.of(TmfCatalogEventAuditor.UID_KEY, "P-CONTRACT"),
             TmfCatalogEventAuditor.ACCESS_POLICY_KEY,
             Map.of(TmfCatalogEventAuditor.UID_KEY, "P-ACCESS"));
+    return offering(lastUpdate, lifecycleStatus, term);
+  }
+
+  private static Map<String, Object> offering(
+      String lastUpdate, String lifecycleStatus, Map<String, Object> term) {
     return Map.<String, Object>of(
         "id",
         OFFERING_ID,
