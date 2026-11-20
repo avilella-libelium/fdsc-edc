@@ -23,12 +23,14 @@ import io.opentelemetry.exporter.otlp.http.metrics.OtlpHttpMetricExporter;
 import io.opentelemetry.exporter.otlp.logs.OtlpGrpcLogRecordExporter;
 import io.opentelemetry.exporter.otlp.metrics.OtlpGrpcMetricExporter;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.export.BatchLogRecordProcessor;
 import io.opentelemetry.sdk.logs.export.LogRecordExporter;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.export.MetricExporter;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
+import java.util.concurrent.TimeUnit;
 import org.eclipse.edc.runtime.metamodel.annotation.Configuration;
 import org.eclipse.edc.runtime.metamodel.annotation.Extension;
 import org.eclipse.edc.runtime.metamodel.annotation.Provides;
@@ -64,8 +66,12 @@ public class OtelCoreExtension implements ServiceExtension {
   /** Instrumentation scope of the business metrics. */
   static final String METRICS_SCOPE_NAME = "edc-otel";
 
+  /** Max wait per signal for the last batch to be exported on shutdown. */
+  private static final long SHUTDOWN_TIMEOUT_SECONDS = 10;
+
   @Configuration private OtelCoreConfig config;
 
+  private Monitor monitor;
   private SdkLoggerProvider sdkLoggerProvider;
   private SdkMeterProvider sdkMeterProvider;
 
@@ -76,8 +82,8 @@ public class OtelCoreExtension implements ServiceExtension {
 
   @Override
   public void initialize(ServiceExtensionContext context) {
-    var monitor = context.getMonitor();
-    var exportConfig = resolveExportConfig(monitor);
+    monitor = context.getMonitor();
+    var exportConfig = resolveExportConfig();
     var resource =
         OtlpExportConfig.resource(
             config.serviceName(),
@@ -125,13 +131,20 @@ public class OtelCoreExtension implements ServiceExtension {
 
   @Override
   public void shutdown() {
+    // shutdown() exports what is still buffered, but asynchronously: without waiting, the JVM may
+    // exit before the last audit records leave
     if (sdkLoggerProvider != null) {
-      sdkLoggerProvider.forceFlush();
-      sdkLoggerProvider.shutdown();
+      awaitShutdown("logs", sdkLoggerProvider.shutdown());
     }
     if (sdkMeterProvider != null) {
-      sdkMeterProvider.forceFlush();
-      sdkMeterProvider.shutdown();
+      awaitShutdown("metrics", sdkMeterProvider.shutdown());
+    }
+  }
+
+  private void awaitShutdown(String signal, CompletableResultCode result) {
+    if (!result.join(SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS).isSuccess()) {
+      monitor.warning(
+          "Otel Core: " + signal + " not fully exported on shutdown, last records may be lost");
     }
   }
 
@@ -139,7 +152,7 @@ public class OtelCoreExtension implements ServiceExtension {
    * Resolves the exporter configuration. An unsupported protocol falls back to the default one
    * instead of failing the connector startup: telemetry must never take the connector down.
    */
-  private OtlpExportConfig resolveExportConfig(Monitor monitor) {
+  private OtlpExportConfig resolveExportConfig() {
     try {
       return resolveExportConfigFor(config.otlpProtocol());
     } catch (IllegalArgumentException e) {
