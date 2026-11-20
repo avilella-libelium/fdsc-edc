@@ -130,7 +130,7 @@ The business metrics (section 5) use `edc-otel`.
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `edc.otel.audit.enabled` (env `EDC_OTEL_AUDIT_ENABLED`) | `true` | Turns negotiation/transfer audit and policy audit on or off. It does not affect catalog audit (section 4) |
+| `edc.otel.audit.enabled` (env `EDC_OTEL_AUDIT_ENABLED`) | `true` | Turns negotiation/transfer audit on or off. It does not affect catalog audit (section 4) |
 | `edc.otel.audit.state-cache.size` | `10000` | Maximum number of entities whose last state is kept in memory, used to fill in `audit.state.previous` |
 | `edc.otel.audit.agreement-cache.size` | `10000` | Maximum number of finalized agreements kept in memory, used to fill in `contract.agreement.id`, `participant.provider` and `participant.consumer` on transfer records |
 
@@ -200,6 +200,7 @@ stores. Every value comes from what EDC passes to them.
 
 | Key | Default | Description |
 |-----|---------|-------------|
+| `edc.otel.audit.policy.enabled` (env `EDC_OTEL_AUDIT_POLICY_ENABLED`) | `true` | Turns policy audit (`PolicyEvaluated` and the rejections) on or off. Independent of `edc.otel.audit.enabled` |
 | `edc.otel.audit.policy.excluded.scopes` | `catalog,policy.monitor,request.*` | Scopes whose permitted evaluations are not recorded as `PolicyEvaluated`. An entry ending in `*` excludes every scope starting with the text before it. `request.*` scopes only select the credentials presented on outgoing requests |
 
 | Attribute | Present on | Value |

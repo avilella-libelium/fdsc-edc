@@ -19,9 +19,11 @@ package org.seamware.edc.otel.metrics;
 import io.opentelemetry.api.metrics.Meter;
 import org.eclipse.edc.connector.controlplane.contract.spi.event.contractnegotiation.ContractNegotiationEvent;
 import org.eclipse.edc.connector.controlplane.transfer.spi.event.TransferProcessEvent;
+import org.eclipse.edc.runtime.metamodel.annotation.Configuration;
 import org.eclipse.edc.runtime.metamodel.annotation.Extension;
 import org.eclipse.edc.runtime.metamodel.annotation.Inject;
 import org.eclipse.edc.runtime.metamodel.annotation.Setting;
+import org.eclipse.edc.runtime.metamodel.annotation.Settings;
 import org.eclipse.edc.spi.event.EventRouter;
 import org.eclipse.edc.spi.system.ServiceExtension;
 import org.eclipse.edc.spi.system.ServiceExtensionContext;
@@ -38,23 +40,7 @@ public class OtelBusinessMetricsExtension implements ServiceExtension {
   private static final String DEFAULT_STATE_CACHE_SIZE = "10000";
   private static final String DEFAULT_MAX_DISTINCT_REASONS = "50";
 
-  @Setting(
-      key = "edc.otel.metrics.business.enabled",
-      description = "Enables OpenTelemetry business metrics for negotiation and transfer events",
-      defaultValue = "true")
-  private boolean enabled;
-
-  @Setting(
-      key = "edc.otel.metrics.business.state-cache.size",
-      description = "Max number of entities per domain whose lifecycle is tracked for durations",
-      defaultValue = DEFAULT_STATE_CACHE_SIZE)
-  private int stateCacheSize;
-
-  @Setting(
-      key = "edc.otel.metrics.business.reason.max-distinct",
-      description = "Max distinct transfer termination/suspension reasons before using 'other'",
-      defaultValue = DEFAULT_MAX_DISTINCT_REASONS)
-  private int maxDistinctReasons;
+  @Configuration private BusinessMetricsConfig config;
 
   @Inject private EventRouter eventRouter;
 
@@ -68,16 +54,39 @@ public class OtelBusinessMetricsExtension implements ServiceExtension {
   @Override
   public void initialize(ServiceExtensionContext context) {
     var monitor = context.getMonitor();
-    if (!enabled) {
+    if (!config.enabled()) {
       monitor.info("Otel Metrics: disabled via edc.otel.metrics.business.enabled");
       return;
     }
 
     var subscriber =
-        new BusinessMetricsEventSubscriber(meter, monitor, stateCacheSize, maxDistinctReasons);
+        new BusinessMetricsEventSubscriber(
+            meter, monitor, config.stateCacheSize(), config.maxDistinctReasons());
     eventRouter.register(ContractNegotiationEvent.class, subscriber);
     eventRouter.register(TransferProcessEvent.class, subscriber);
 
     monitor.info("Otel Business Metrics Extension initialized successfully");
   }
+
+  /** Business metrics settings, grouped as EDC injects them. */
+  @Settings
+  record BusinessMetricsConfig(
+      @Setting(
+              key = "edc.otel.metrics.business.enabled",
+              description =
+                  "Enables OpenTelemetry business metrics for negotiation and transfer events",
+              defaultValue = "true")
+          boolean enabled,
+      @Setting(
+              key = "edc.otel.metrics.business.state-cache.size",
+              description =
+                  "Max number of entities per domain whose lifecycle is tracked for durations",
+              defaultValue = DEFAULT_STATE_CACHE_SIZE)
+          int stateCacheSize,
+      @Setting(
+              key = "edc.otel.metrics.business.reason.max-distinct",
+              description =
+                  "Max distinct transfer termination/suspension reasons before using 'other'",
+              defaultValue = DEFAULT_MAX_DISTINCT_REASONS)
+          int maxDistinctReasons) {}
 }

@@ -69,8 +69,9 @@ public class OtelPolicyAuditExtensionTest {
 
   @Test
   void decoratesTheValidationServiceAndObservesEvaluations() throws Exception {
-    setField("enabled", true);
-    setField("excludedScopes", PolicyEvaluationAuditValidator.DEFAULT_EXCLUDED_SCOPES);
+    setConfig(
+        new OtelPolicyAuditExtension.PolicyAuditConfig(
+            true, PolicyEvaluationAuditValidator.DEFAULT_EXCLUDED_SCOPES));
 
     extension.initialize(context);
 
@@ -85,7 +86,9 @@ public class OtelPolicyAuditExtensionTest {
 
   @Test
   void disabledAuditRegistersTheOriginalServiceUnchanged() throws Exception {
-    setField("enabled", false);
+    setConfig(
+        new OtelPolicyAuditExtension.PolicyAuditConfig(
+            false, PolicyEvaluationAuditValidator.DEFAULT_EXCLUDED_SCOPES));
 
     extension.initialize(context);
 
@@ -93,10 +96,10 @@ public class OtelPolicyAuditExtensionTest {
     verify(policyEngine, never()).registerPostValidator(any(), any());
   }
 
-  // EDC sets @Setting fields by reflection; Mockito only injects the @Inject services
-  private void setField(String name, Object value) throws Exception {
-    var field = OtelPolicyAuditExtension.class.getDeclaredField(name);
+  // EDC sets @Configuration fields by reflection; Mockito only injects the @Inject services
+  private void setConfig(OtelPolicyAuditExtension.PolicyAuditConfig config) throws Exception {
+    var field = OtelPolicyAuditExtension.class.getDeclaredField("config");
     field.setAccessible(true);
-    field.set(extension, value);
+    field.set(extension, config);
   }
 }

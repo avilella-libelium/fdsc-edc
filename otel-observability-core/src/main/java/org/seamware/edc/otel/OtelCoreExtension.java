@@ -29,9 +29,12 @@ import io.opentelemetry.sdk.logs.export.LogRecordExporter;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.export.MetricExporter;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
+import org.eclipse.edc.runtime.metamodel.annotation.Configuration;
 import org.eclipse.edc.runtime.metamodel.annotation.Extension;
 import org.eclipse.edc.runtime.metamodel.annotation.Provides;
 import org.eclipse.edc.runtime.metamodel.annotation.Setting;
+import org.eclipse.edc.runtime.metamodel.annotation.Settings;
+import org.eclipse.edc.spi.monitor.Monitor;
 import org.eclipse.edc.spi.system.ServiceExtension;
 import org.eclipse.edc.spi.system.ServiceExtensionContext;
 import org.eclipse.edc.spi.system.configuration.Config;
@@ -61,63 +64,7 @@ public class OtelCoreExtension implements ServiceExtension {
   /** Instrumentation scope of the business metrics. */
   static final String METRICS_SCOPE_NAME = "edc-otel";
 
-  @Setting(
-      key = "edc.otel.service.namespace",
-      description =
-          "service.namespace resource attribute. A service.namespace entry in"
-              + " OTEL_RESOURCE_ATTRIBUTES takes precedence",
-      required = false)
-  private String serviceNamespace;
-
-  @Setting(
-      key = "edc.otel.logs.endpoint",
-      description =
-          "OTLP endpoint for log export. Overrides the standard OTEL_EXPORTER_OTLP_* variables",
-      required = false)
-  private String edcLogsEndpoint;
-
-  @Setting(
-      key = "edc.otel.metrics.endpoint",
-      description =
-          "OTLP endpoint for metric export. Overrides the standard OTEL_EXPORTER_OTLP_* variables",
-      required = false)
-  private String edcMetricsEndpoint;
-
-  @Setting(
-      key = "otel.exporter.otlp.endpoint",
-      description = "OTEL_EXPORTER_OTLP_ENDPOINT: base OTLP endpoint for logs and metrics",
-      required = false)
-  private String otlpEndpoint;
-
-  @Setting(
-      key = "otel.exporter.otlp.logs.endpoint",
-      description = "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: OTLP endpoint for logs",
-      required = false)
-  private String otlpLogsEndpoint;
-
-  @Setting(
-      key = "otel.exporter.otlp.metrics.endpoint",
-      description = "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: OTLP endpoint for metrics",
-      required = false)
-  private String otlpMetricsEndpoint;
-
-  @Setting(
-      key = "otel.exporter.otlp.protocol",
-      description = "OTEL_EXPORTER_OTLP_PROTOCOL: grpc or http/protobuf",
-      defaultValue = "http/protobuf")
-  private String otlpProtocol;
-
-  @Setting(
-      key = "otel.service.name",
-      description = "OTEL_SERVICE_NAME: service.name of the exported logs and metrics",
-      required = false)
-  private String serviceName;
-
-  @Setting(
-      key = "otel.resource.attributes",
-      description = "OTEL_RESOURCE_ATTRIBUTES: extra resource attributes as key=value,key=value",
-      required = false)
-  private String resourceAttributes;
+  @Configuration private OtelCoreConfig config;
 
   private SdkLoggerProvider sdkLoggerProvider;
   private SdkMeterProvider sdkMeterProvider;
@@ -130,19 +77,12 @@ public class OtelCoreExtension implements ServiceExtension {
   @Override
   public void initialize(ServiceExtensionContext context) {
     var monitor = context.getMonitor();
-    var config =
-        OtlpExportConfig.resolve(
-            otlpProtocol,
-            otlpEndpoint,
-            otlpLogsEndpoint,
-            otlpMetricsEndpoint,
-            edcLogsEndpoint,
-            edcMetricsEndpoint);
+    var exportConfig = resolveExportConfig(monitor);
     var resource =
         OtlpExportConfig.resource(
-            serviceName,
-            resourceAttributes,
-            serviceNamespace,
+            config.serviceName(),
+            config.resourceAttributes(),
+            config.serviceNamespace(),
             context.getRuntimeId(),
             participantId(context.getConfig()));
 
@@ -150,20 +90,22 @@ public class OtelCoreExtension implements ServiceExtension {
         String.format(
             "Otel Core: exporting as service '%s' over %s, logs to %s, metrics to %s",
             resource.getAttribute(OtlpExportConfig.SERVICE_NAME),
-            config.protocol(),
-            config.logsEndpoint(),
-            config.metricsEndpoint()));
+            exportConfig.protocol(),
+            exportConfig.logsEndpoint(),
+            exportConfig.metricsEndpoint()));
 
     sdkLoggerProvider =
         SdkLoggerProvider.builder()
             .setResource(resource)
-            .addLogRecordProcessor(BatchLogRecordProcessor.builder(logExporter(config)).build())
+            .addLogRecordProcessor(
+                BatchLogRecordProcessor.builder(logExporter(exportConfig)).build())
             .build();
 
     sdkMeterProvider =
         SdkMeterProvider.builder()
             .setResource(resource)
-            .registerMetricReader(PeriodicMetricReader.builder(metricExporter(config)).build())
+            .registerMetricReader(
+                PeriodicMetricReader.builder(metricExporter(exportConfig)).build())
             .build();
 
     var openTelemetry =
@@ -193,6 +135,30 @@ public class OtelCoreExtension implements ServiceExtension {
     }
   }
 
+  /**
+   * Resolves the exporter configuration. An unsupported protocol falls back to the default one
+   * instead of failing the connector startup: telemetry must never take the connector down.
+   */
+  private OtlpExportConfig resolveExportConfig(Monitor monitor) {
+    try {
+      return resolveExportConfigFor(config.otlpProtocol());
+    } catch (IllegalArgumentException e) {
+      monitor.warning(
+          "Otel Core: " + e.getMessage() + ", falling back to the default OTLP protocol");
+      return resolveExportConfigFor(null);
+    }
+  }
+
+  private OtlpExportConfig resolveExportConfigFor(String protocol) {
+    return OtlpExportConfig.resolve(
+        protocol,
+        config.otlpEndpoint(),
+        config.otlpLogsEndpoint(),
+        config.otlpMetricsEndpoint(),
+        config.edcLogsEndpoint(),
+        config.edcMetricsEndpoint());
+  }
+
   /** Id of this connector from {@value #PARTICIPANT_ID_SETTING}, or {@code null} when blank. */
   public static String participantId(Config config) {
     var value = config.getString(PARTICIPANT_ID_SETTING, null);
@@ -214,4 +180,60 @@ public class OtelCoreExtension implements ServiceExtension {
           OtlpHttpMetricExporter.builder().setEndpoint(config.metricsEndpoint()).build();
     };
   }
+
+  /** Exporter and resource settings, grouped as EDC injects them. */
+  @Settings
+  record OtelCoreConfig(
+      @Setting(
+              key = "edc.otel.service.namespace",
+              description =
+                  "service.namespace resource attribute. A service.namespace entry in"
+                      + " OTEL_RESOURCE_ATTRIBUTES takes precedence",
+              required = false)
+          String serviceNamespace,
+      @Setting(
+              key = "edc.otel.logs.endpoint",
+              description =
+                  "OTLP endpoint for log export. Overrides the standard"
+                      + " OTEL_EXPORTER_OTLP_* variables",
+              required = false)
+          String edcLogsEndpoint,
+      @Setting(
+              key = "edc.otel.metrics.endpoint",
+              description =
+                  "OTLP endpoint for metric export. Overrides the standard"
+                      + " OTEL_EXPORTER_OTLP_* variables",
+              required = false)
+          String edcMetricsEndpoint,
+      @Setting(
+              key = "otel.exporter.otlp.endpoint",
+              description = "OTEL_EXPORTER_OTLP_ENDPOINT: base OTLP endpoint for logs and metrics",
+              required = false)
+          String otlpEndpoint,
+      @Setting(
+              key = "otel.exporter.otlp.logs.endpoint",
+              description = "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: OTLP endpoint for logs",
+              required = false)
+          String otlpLogsEndpoint,
+      @Setting(
+              key = "otel.exporter.otlp.metrics.endpoint",
+              description = "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: OTLP endpoint for metrics",
+              required = false)
+          String otlpMetricsEndpoint,
+      @Setting(
+              key = "otel.exporter.otlp.protocol",
+              description = "OTEL_EXPORTER_OTLP_PROTOCOL: grpc or http/protobuf",
+              defaultValue = "http/protobuf")
+          String otlpProtocol,
+      @Setting(
+              key = "otel.service.name",
+              description = "OTEL_SERVICE_NAME: service.name of the exported logs and metrics",
+              required = false)
+          String serviceName,
+      @Setting(
+              key = "otel.resource.attributes",
+              description =
+                  "OTEL_RESOURCE_ATTRIBUTES: extra resource attributes as" + " key=value,key=value",
+              required = false)
+          String resourceAttributes) {}
 }
