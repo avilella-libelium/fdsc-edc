@@ -33,6 +33,7 @@ import io.opentelemetry.sdk.logs.export.SimpleLogRecordProcessor;
 import io.opentelemetry.sdk.testing.exporter.InMemoryLogRecordExporter;
 import java.time.Clock;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.eclipse.edc.connector.controlplane.contract.spi.event.contractnegotiation.ContractNegotiationAgreed;
 import org.eclipse.edc.connector.controlplane.contract.spi.event.contractnegotiation.ContractNegotiationEvent;
@@ -51,6 +52,7 @@ import org.eclipse.edc.spi.monitor.Monitor;
 import org.eclipse.edc.spi.types.domain.DataAddress;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.seamware.edc.otel.OwnParticipantId;
 
 public class AuditEventSubscriberTest {
 
@@ -76,7 +78,7 @@ public class AuditEventSubscriberTest {
             loggerProvider.get("test"),
             monitor,
             Clock.systemUTC(),
-            SELF,
+            OwnParticipantId.fixed(SELF),
             new AgreementPartiesCache(100));
   }
 
@@ -174,7 +176,7 @@ public class AuditEventSubscriberTest {
                 .get("test"),
             monitor,
             Clock.systemUTC(),
-            null,
+            OwnParticipantId.fixed(null),
             new AgreementPartiesCache(100));
 
     anonymous.on(
@@ -358,7 +360,7 @@ public class AuditEventSubscriberTest {
             loggerProvider.get("test"),
             monitor,
             Clock.systemUTC(),
-            SELF,
+            OwnParticipantId.fixed(SELF),
             new AgreementPartiesCache(1));
 
     smallCache.on(envelope(finalizedNegotiation("agreement-1", "dsp-agreement-1")));
@@ -377,7 +379,11 @@ public class AuditEventSubscriberTest {
     when(failingLogger.logRecordBuilder()).thenThrow(new IllegalStateException("exporter down"));
     var failingSubscriber =
         new AuditEventSubscriber(
-            failingLogger, monitor, Clock.systemUTC(), SELF, new AgreementPartiesCache(100));
+            failingLogger,
+            monitor,
+            Clock.systemUTC(),
+            OwnParticipantId.fixed(SELF),
+            new AgreementPartiesCache(100));
 
     failingSubscriber.on(
         envelope(negotiation(ContractNegotiationRequested.Builder.newInstance(), null)));
@@ -388,6 +394,47 @@ public class AuditEventSubscriberTest {
   private static <B extends ContractNegotiationEvent.Builder<?, B>>
       ContractNegotiationEvent negotiation(B builder, ContractOffer offer) {
     return negotiation(builder, offer, "provider");
+  }
+
+  @Test
+  void eachContextReportsItsOwnIdentityAndRole() {
+    // multi-dataspace runtime: ctx-1 has its own DID, edc.participant.id is the default context's
+    var identities = Map.of("ctx-1", "did:web:dataspace-b");
+    var multiContext =
+        new AuditEventSubscriber(
+            loggerProvider.get("test"),
+            monitor,
+            Clock.systemUTC(),
+            new OwnParticipantId(
+                () -> (contextId, protocol) -> identities.get(contextId), SELF, "default"),
+            new AgreementPartiesCache(100));
+    var agreement =
+        ContractAgreement.Builder.newInstance()
+            .id("agreement-1")
+            .providerId("did:web:provider")
+            .consumerId("did:web:dataspace-b")
+            .assetId("asset-1")
+            .policy(Policy.Builder.newInstance().build())
+            .build();
+
+    multiContext.on(
+        envelope(
+            negotiation(
+                ContractNegotiationFinalized.Builder.newInstance().contractAgreement(agreement),
+                null)));
+    multiContext.on(
+        envelope(
+            TransferProcessRequested.Builder.newInstance()
+                .transferProcessId("tp-1")
+                .participantContextId("unknown-ctx")
+                .type("CONSUMER")
+                .build()));
+
+    var records = exporter.getFinishedLogRecordItems();
+    assertEquals("did:web:dataspace-b", attr(records.get(0), "participant.id"));
+    assertEquals("consumer", attr(records.get(0), "participant.role"));
+    // an unknown context gets no id rather than the default context's
+    assertNull(attr(records.get(1), "participant.id"));
   }
 
   private static <B extends ContractNegotiationEvent.Builder<?, B>>

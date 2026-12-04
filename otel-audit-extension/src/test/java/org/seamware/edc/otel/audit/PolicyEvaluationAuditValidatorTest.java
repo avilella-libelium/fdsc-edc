@@ -44,6 +44,7 @@ import org.eclipse.edc.policy.model.Policy;
 import org.eclipse.edc.spi.monitor.Monitor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.seamware.edc.otel.OwnParticipantId;
 
 public class PolicyEvaluationAuditValidatorTest {
 
@@ -64,7 +65,7 @@ public class PolicyEvaluationAuditValidatorTest {
             logger(),
             monitor,
             Clock.systemUTC(),
-            SELF,
+            OwnParticipantId.fixed(SELF),
             PolicyEvaluationAuditValidator.parseScopes(
                 PolicyEvaluationAuditValidator.DEFAULT_EXCLUDED_SCOPES));
   }
@@ -129,7 +130,7 @@ public class PolicyEvaluationAuditValidatorTest {
     when(failingLogger.logRecordBuilder()).thenThrow(new IllegalStateException("exporter down"));
     var failing =
         new PolicyEvaluationAuditValidator(
-            failingLogger, monitor, Clock.systemUTC(), SELF, Set.of());
+            failingLogger, monitor, Clock.systemUTC(), OwnParticipantId.fixed(SELF), Set.of());
 
     assertTrue(failing.apply(Policy.Builder.newInstance().build(), context("transfer.process")));
     verify(monitor).warning(anyString(), any(Throwable.class));

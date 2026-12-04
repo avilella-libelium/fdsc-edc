@@ -29,6 +29,11 @@
             <artifactId>core-spi</artifactId>
             <version>${edc.version}</version>
         </dependency>
+        <dependency>
+            <groupId>org.eclipse.edc</groupId>
+            <artifactId>connector-participant-context-spi</artifactId>
+            <version>${edc.version}</version>
+        </dependency>
 
         <dependency>
             <groupId>io.opentelemetry</groupId>

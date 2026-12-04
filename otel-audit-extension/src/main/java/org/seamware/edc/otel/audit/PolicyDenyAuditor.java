@@ -44,6 +44,7 @@ import org.eclipse.edc.connector.controlplane.contract.spi.types.offer.ContractO
 import org.eclipse.edc.connector.controlplane.contract.spi.validation.ValidatableConsumerOffer;
 import org.eclipse.edc.participant.spi.ParticipantAgent;
 import org.eclipse.edc.spi.monitor.Monitor;
+import org.seamware.edc.otel.OwnParticipantId;
 import org.seamware.edc.otel.ParticipantRole;
 
 /**
@@ -75,23 +76,29 @@ public class PolicyDenyAuditor {
   private final Logger otelLogger;
   private final Monitor monitor;
   private final Clock clock;
-  private final String participantId;
+  private final OwnParticipantId ownParticipantId;
 
   /**
-   * @param participantId id of this connector ({@code edc.participant.id}), may be {@code null}
+   * @param ownParticipantId id of this connector, resolved from the context of the offer, agreement
+   *     or negotiation being validated
    */
-  public PolicyDenyAuditor(Logger otelLogger, Monitor monitor, Clock clock, String participantId) {
+  public PolicyDenyAuditor(
+      Logger otelLogger, Monitor monitor, Clock clock, OwnParticipantId ownParticipantId) {
     this.otelLogger = otelLogger;
     this.monitor = monitor;
     this.clock = clock;
-    this.participantId = participantId;
+    this.ownParticipantId = ownParticipantId;
   }
 
   /** Provider denied an initial contract request: access or contract policy, or invalid offer. */
   public void initialOfferRejected(
       ParticipantAgent agent, ValidatableConsumerOffer offer, String failure) {
     var counterparty = identityOf(agent);
-    var attributes = record(NEGOTIATION_REJECTED, failure, scopeOf(failure));
+    var definition = offer != null ? offer.getContractDefinition() : null;
+    var participantId =
+        ownParticipantId.forContext(
+            definition != null ? definition.getParticipantContextId() : null);
+    var attributes = record(NEGOTIATION_REJECTED, failure, scopeOf(failure), participantId);
     attributes.put(ATTR_ROLE, ParticipantRole.PROVIDER);
     putIfPresent(attributes, ATTR_PROVIDER, participantId);
     putIfPresent(attributes, ATTR_CONSUMER, counterparty);
@@ -109,7 +116,7 @@ public class PolicyDenyAuditor {
       ContractAgreement agreement,
       ContractOffer latestOffer,
       String failure) {
-    var attributes = record(NEGOTIATION_REJECTED, failure, null);
+    var attributes = record(NEGOTIATION_REJECTED, failure, null, participantIdFor(agreement));
     attributes.put(ATTR_ROLE, ParticipantRole.CONSUMER);
     putIfPresent(attributes, ATTR_COUNTERPARTY_ID, identityOf(agent));
     putIfPresent(attributes, ATTR_OFFER_ID, latestOffer != null ? latestOffer.getId() : null);
@@ -124,7 +131,10 @@ public class PolicyDenyAuditor {
    */
   public void negotiationRequestRejected(
       ParticipantAgent agent, ContractNegotiation negotiation, String failure) {
-    var attributes = record(NEGOTIATION_REJECTED, failure, null);
+    var participantId =
+        ownParticipantId.forContext(
+            negotiation != null ? negotiation.getParticipantContextId() : null);
+    var attributes = record(NEGOTIATION_REJECTED, failure, null, participantId);
     putIfPresent(attributes, ATTR_COUNTERPARTY_ID, identityOf(agent));
     if (negotiation != null) {
       putIfPresent(attributes, ATTR_NEGOTIATION_ID, negotiation.getId());
@@ -144,7 +154,7 @@ public class PolicyDenyAuditor {
     if (scope == null && failure != null && failure.startsWith(AGREEMENT_POLICY_FAILURE_PREFIX)) {
       scope = TransferProcessPolicyContext.TRANSFER_SCOPE;
     }
-    var attributes = record(TRANSFER_REJECTED, failure, scope);
+    var attributes = record(TRANSFER_REJECTED, failure, scope, participantIdFor(agreement));
     attributes.put(ATTR_ROLE, ParticipantRole.PROVIDER);
     putIfPresent(attributes, ATTR_COUNTERPARTY_ID, identityOf(agent));
     putAgreement(attributes, agreement);
@@ -154,7 +164,8 @@ public class PolicyDenyAuditor {
   /** A transfer message came from a party that is not part of the agreement. */
   public void transferRequestRejected(
       ParticipantAgent agent, ContractAgreement agreement, String failure) {
-    var attributes = record(TRANSFER_REJECTED, failure, null);
+    var participantId = participantIdFor(agreement);
+    var attributes = record(TRANSFER_REJECTED, failure, null, participantId);
     if (agreement != null) {
       putIfPresent(
           attributes,
@@ -183,7 +194,13 @@ public class PolicyDenyAuditor {
     return reason.substring(0, MAX_REASON_LENGTH);
   }
 
-  private AttributesBuilder record(String eventType, String failure, String scope) {
+  private String participantIdFor(ContractAgreement agreement) {
+    return ownParticipantId.forContext(
+        agreement != null ? agreement.getParticipantContextId() : null);
+  }
+
+  private static AttributesBuilder record(
+      String eventType, String failure, String scope, String participantId) {
     var attributes =
         Attributes.builder().put(ATTR_EVENT_TYPE, eventType).put(ATTR_DECISION, DECISION_DENY);
     putIfPresent(attributes, ATTR_SCOPE, scope);

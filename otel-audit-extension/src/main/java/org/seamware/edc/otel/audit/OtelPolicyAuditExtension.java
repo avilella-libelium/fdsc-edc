@@ -30,6 +30,7 @@ import org.eclipse.edc.runtime.metamodel.annotation.Settings;
 import org.eclipse.edc.spi.system.ServiceExtension;
 import org.eclipse.edc.spi.system.ServiceExtensionContext;
 import org.seamware.edc.otel.OtelCoreExtension;
+import org.seamware.edc.otel.OwnParticipantId;
 
 /**
  * Audits policy decisions: a policy engine post-validator records permitted evaluations, and a
@@ -74,17 +75,17 @@ public class OtelPolicyAuditExtension implements ServiceExtension {
       return;
     }
 
-    var participantId = OtelCoreExtension.participantId(context.getConfig());
+    var ownParticipantId = OwnParticipantId.from(context);
     policyEngine.registerPostValidator(
         PolicyContext.class,
         new PolicyEvaluationAuditValidator(
             otelLogger,
             monitor,
             clock,
-            participantId,
+            ownParticipantId,
             PolicyEvaluationAuditValidator.parseScopes(config.excludedScopes())));
 
-    var auditor = new PolicyDenyAuditor(otelLogger, monitor, clock, participantId);
+    var auditor = new PolicyDenyAuditor(otelLogger, monitor, clock, ownParticipantId);
     context.registerService(
         ContractValidationService.class,
         new AuditingContractValidationService(contractValidationService, auditor, monitor));

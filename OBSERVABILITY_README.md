@@ -75,7 +75,7 @@ identify the connector:
 |-----------|-------|
 | `service.namespace` | `edc.otel.service.namespace`, omitted when not set |
 | `service.instance.id` | EDC runtime id |
-| `dataspace.participant.id` | `edc.participant.id`, as is (DID or not), omitted when not set |
+| `dataspace.participant.id` | `edc.participant.id`, as is (DID or not), omitted when not set. On a multi-dataspace runtime it is only the default context's id: use `participant.id` on each record (section 3) |
 
 An entry with the same key in `OTEL_RESOURCE_ATTRIBUTES` takes precedence over these values.
 
@@ -147,7 +147,7 @@ carried by the EDC event are omitted, never emitted empty.
 | `event.id` | all | EDC event envelope id |
 | `audit.domain` | all | `contract_negotiation` or `transfer_process` |
 | `audit.state.new` | all | New state, e.g. `REQUESTED`, `FINALIZED`, `PROVISIONING_REQUESTED` |
-| `participant.id` | all | Id of this connector (`edc.participant.id`), as is. Omitted when not set |
+| `participant.id` | all | Id of this connector in the entity's participant context, as is (see [multi-dataspace runtimes](#multi-dataspace-runtimes)). Omitted when it cannot be told |
 | `participant.role` | negotiation, transfer | `provider` or `consumer`, role of this connector. See below how it is derived. Omitted when it cannot be determined |
 | `negotiation.id` | negotiation | Contract negotiation id |
 | `participant.counterparty.id` | negotiation | Counterparty participant id |
@@ -167,14 +167,32 @@ carried by the EDC event are omitted, never emitted empty.
 `participant.role` is derived from the event alone, the stores are never read:
 
 - Transfer: the EDC process type (`PROVIDER` / `CONSUMER`), in lower case.
-- Negotiation `FINALIZED`: `edc.participant.id` compared with the provider and consumer of the
+- Negotiation `FINALIZED`: `participant.id` compared with the provider and consumer of the
   agreement.
 - Other negotiation events: the assigner of the last contract offer, which is always the provider.
   This connector is the provider when it is the assigner, and the consumer when the counterparty
   is.
 
-All comparisons are exact string matches. The role is omitted when `edc.participant.id` is not set
+All comparisons are exact string matches. The role is omitted when `participant.id` is unknown
 and the counterparty is not the assigner, or when the offer has no assigner.
+
+### Multi-dataspace runtimes
+
+`controlplane-dcp` serves one participant context per dataspace, each with its own DID (see
+[docs/multi-dataspace.md](docs/multi-dataspace.md)). There, `edc.participant.id` is only the
+default context's DID, so the audit takes `participant.id` from the participant context of each
+negotiation, agreement or transfer, through the EDC `ParticipantIdentityResolver`, and derives
+`participant.role`, `participant.provider` and `participant.consumer` from it:
+
+- the default context (`tmfExtension.defaultParticipantContextId`) falls back to
+  `edc.participant.id` if the resolver does not know it;
+- a record whose context is missing or unknown gets no `participant.id` rather than another
+  context's;
+- catalog records (section 4) and policy evaluations without an agreement (`PolicyEvaluated` on
+  `contract.negotiation`) belong to no context, so they carry no `participant.id`.
+
+Runtimes in classic single-participant mode (`controlplane-oid4vc`, `controlplane-tck`) register no
+resolver and keep using `edc.participant.id` for every record.
 
 Transfer events only carry the local agreement id (`contract.id`). The shared agreement id and the
 agreement parties come from an in-memory cache filled by the `FINALIZED` negotiation records of the
@@ -283,7 +301,7 @@ Body: `Audit: <Domain><Action>`, e.g. `Audit: AssetCreated`, `Audit: ContractDef
 |-----------|-------|
 | `event.type` | `AssetCreated`, `AssetUpdated`, `AssetStateChanged`, `ContractDefinitionCreated`, … |
 | `event.id` | TMForum `eventId`, if TMForum sends it |
-| `participant.id` | Id of this connector (`edc.participant.id`), omitted when not set |
+| `participant.id` | Id of this connector (`edc.participant.id`), omitted when not set. Omitted on multi-dataspace runtimes, where the TMForum catalog is shared by every participant context |
 | `audit.domain` | `asset` or `contract_definition` |
 | `audit.action` | `created`, `updated` or `state_changed` |
 | `audit.source` | always `tmforum` |

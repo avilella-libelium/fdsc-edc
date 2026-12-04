@@ -47,6 +47,7 @@ import org.eclipse.edc.spi.monitor.Monitor;
 import org.eclipse.edc.spi.result.Result;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.seamware.edc.otel.OwnParticipantId;
 
 public class AuditingContractValidationServiceTest {
 
@@ -74,7 +75,9 @@ public class AuditingContractValidationServiceTest {
             .get("test");
     service =
         new AuditingContractValidationService(
-            delegate, new PolicyDenyAuditor(logger, monitor, Clock.systemUTC(), SELF), monitor);
+            delegate,
+            new PolicyDenyAuditor(logger, monitor, Clock.systemUTC(), OwnParticipantId.fixed(SELF)),
+            monitor);
   }
 
   @Test

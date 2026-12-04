@@ -33,6 +33,7 @@ import org.eclipse.edc.spi.event.EventEnvelope;
 import org.eclipse.edc.spi.event.EventSubscriber;
 import org.eclipse.edc.spi.monitor.Monitor;
 import org.seamware.edc.otel.LifecycleStates;
+import org.seamware.edc.otel.OwnParticipantId;
 import org.seamware.edc.otel.ParticipantRole;
 
 /**
@@ -80,23 +81,23 @@ public class AuditEventSubscriber implements EventSubscriber {
   private final Logger otelLogger;
   private final Monitor monitor;
   private final Clock clock;
-  private final String participantId;
+  private final OwnParticipantId ownParticipantId;
   private final AgreementPartiesCache agreementCache;
 
   /**
-   * @param participantId id of this connector ({@code edc.participant.id}), may be {@code null}
+   * @param ownParticipantId id of this connector in the context of each event
    * @param agreementCache filled from finalized negotiations, read by transfer events
    */
   public AuditEventSubscriber(
       Logger otelLogger,
       Monitor monitor,
       Clock clock,
-      String participantId,
+      OwnParticipantId ownParticipantId,
       AgreementPartiesCache agreementCache) {
     this.otelLogger = otelLogger;
     this.monitor = monitor;
     this.clock = clock;
-    this.participantId = participantId;
+    this.ownParticipantId = ownParticipantId;
     this.agreementCache = agreementCache;
   }
 
@@ -118,8 +119,9 @@ public class AuditEventSubscriber implements EventSubscriber {
   private void auditNegotiation(EventEnvelope<?> envelope, ContractNegotiationEvent event) {
     var entityId = event.getContractNegotiationId();
     var newState = LifecycleStates.toState(event.name(), LifecycleStates.NEGOTIATION_EVENT_PREFIX);
+    var participantId = ownParticipantId.forContext(event.getParticipantContextId());
 
-    var attributes = baseAttributes(envelope, DOMAIN_NEGOTIATION, newState);
+    var attributes = baseAttributes(envelope, DOMAIN_NEGOTIATION, newState, participantId);
     putIfPresent(attributes, ATTR_NEGOTIATION_ID, entityId);
     putIfPresent(attributes, ATTR_COUNTERPARTY_ID, event.getCounterPartyId());
     putIfPresent(attributes, ATTR_COUNTERPARTY_ADDRESS, event.getCounterPartyAddress());
@@ -154,6 +156,7 @@ public class AuditEventSubscriber implements EventSubscriber {
       putParties(
           attributes,
           ParticipantRole.fromOfferAssigner(participantId, assigner, event.getCounterPartyId()),
+          participantId,
           event.getCounterPartyId());
     }
 
@@ -163,8 +166,9 @@ public class AuditEventSubscriber implements EventSubscriber {
   private void auditTransfer(EventEnvelope<?> envelope, TransferProcessEvent event) {
     var entityId = event.getTransferProcessId();
     var newState = LifecycleStates.toState(event.name(), LifecycleStates.TRANSFER_EVENT_PREFIX);
+    var participantId = ownParticipantId.forContext(event.getParticipantContextId());
 
-    var attributes = baseAttributes(envelope, DOMAIN_TRANSFER, newState);
+    var attributes = baseAttributes(envelope, DOMAIN_TRANSFER, newState, participantId);
     putIfPresent(attributes, ATTR_TRANSFER_ID, entityId);
     putIfPresent(attributes, ATTR_ASSET_ID, event.getAssetId());
     putIfPresent(attributes, ATTR_CONTRACT_ID, event.getContractId());
@@ -196,7 +200,7 @@ public class AuditEventSubscriber implements EventSubscriber {
   }
 
   private AttributesBuilder baseAttributes(
-      EventEnvelope<?> envelope, String domain, String newState) {
+      EventEnvelope<?> envelope, String domain, String newState, String participantId) {
     var attributes =
         Attributes.builder()
             .put(ATTR_EVENT_TYPE, eventType(envelope))
@@ -211,7 +215,8 @@ public class AuditEventSubscriber implements EventSubscriber {
    * Consumer and provider of a negotiation not yet finalized: this connector and its counterparty,
    * in the order given by the role. Nothing is emitted when the role is unknown.
    */
-  private void putParties(AttributesBuilder attributes, String role, String counterPartyId) {
+  private static void putParties(
+      AttributesBuilder attributes, String role, String participantId, String counterPartyId) {
     if (role == null) {
       return;
     }

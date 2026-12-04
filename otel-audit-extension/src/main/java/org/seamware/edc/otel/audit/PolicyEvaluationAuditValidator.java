@@ -40,6 +40,7 @@ import org.eclipse.edc.policy.engine.spi.PolicyContext;
 import org.eclipse.edc.policy.engine.spi.PolicyValidatorRule;
 import org.eclipse.edc.policy.model.Policy;
 import org.eclipse.edc.spi.monitor.Monitor;
+import org.seamware.edc.otel.OwnParticipantId;
 import org.seamware.edc.otel.ParticipantRole;
 
 /**
@@ -69,11 +70,12 @@ public class PolicyEvaluationAuditValidator implements PolicyValidatorRule<Polic
   private final Logger otelLogger;
   private final Monitor monitor;
   private final Clock clock;
-  private final String participantId;
+  private final OwnParticipantId ownParticipantId;
   private final Set<String> excludedScopes;
 
   /**
-   * @param participantId id of this connector ({@code edc.participant.id}), may be {@code null}
+   * @param ownParticipantId id of this connector, resolved from the agreement's context when the
+   *     policy context carries one
    * @param excludedScopes scopes not audited; an entry ending in {@code *} excludes every scope
    *     starting with the text before it
    */
@@ -81,12 +83,12 @@ public class PolicyEvaluationAuditValidator implements PolicyValidatorRule<Polic
       Logger otelLogger,
       Monitor monitor,
       Clock clock,
-      String participantId,
+      OwnParticipantId ownParticipantId,
       Set<String> excludedScopes) {
     this.otelLogger = otelLogger;
     this.monitor = monitor;
     this.clock = clock;
-    this.participantId = participantId;
+    this.ownParticipantId = ownParticipantId;
     this.excludedScopes = Set.copyOf(excludedScopes);
   }
 
@@ -135,6 +137,12 @@ public class PolicyEvaluationAuditValidator implements PolicyValidatorRule<Polic
     var attributes =
         Attributes.builder().put(ATTR_EVENT_TYPE, EVENT_TYPE).put(ATTR_DECISION, DECISION_PERMIT);
     putIfPresent(attributes, ATTR_SCOPE, context.scope());
+    var agreement =
+        context instanceof AgreementPolicyContext agreementContext
+            ? agreementContext.contractAgreement()
+            : null;
+    var participantId =
+        ownParticipantId.forContext(agreement != null ? agreement.getParticipantContextId() : null);
     putIfPresent(attributes, ATTR_PARTICIPANT_ID, participantId);
 
     if (context instanceof ParticipantAgentPolicyContext agentContext
@@ -143,9 +151,7 @@ public class PolicyEvaluationAuditValidator implements PolicyValidatorRule<Polic
     }
 
     var assetId = policy != null ? policy.getTarget() : null;
-    if (context instanceof AgreementPolicyContext agreementContext
-        && agreementContext.contractAgreement() != null) {
-      var agreement = agreementContext.contractAgreement();
+    if (agreement != null) {
       putIfPresent(attributes, ATTR_CONTRACT_ID, agreement.getId());
       putIfPresent(attributes, ATTR_AGREEMENT_ID, agreement.getAgreementId());
       putIfPresent(

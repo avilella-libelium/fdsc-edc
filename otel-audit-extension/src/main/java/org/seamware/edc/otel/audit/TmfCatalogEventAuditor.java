@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.eclipse.edc.spi.monitor.Monitor;
+import org.seamware.edc.otel.OwnParticipantId;
 
 /**
  * Translates TMForum product catalog notifications (TMF620 hub) into OpenTelemetry audit log
@@ -124,17 +125,22 @@ public class TmfCatalogEventAuditor {
   private final Monitor monitor;
   private final Clock clock;
   private final Map<String, Boolean> seenEvents;
-  private final String participantId;
+  private final OwnParticipantId ownParticipantId;
 
   /**
-   * @param participantId id of this connector ({@code edc.participant.id}), may be {@code null}
+   * @param ownParticipantId id of this connector. The TMForum catalog is shared by every
+   *     participant context, so it only resolves on a single-context runtime
    */
   public TmfCatalogEventAuditor(
-      Logger otelLogger, Monitor monitor, Clock clock, int dedupCacheSize, String participantId) {
+      Logger otelLogger,
+      Monitor monitor,
+      Clock clock,
+      int dedupCacheSize,
+      OwnParticipantId ownParticipantId) {
     this.otelLogger = otelLogger;
     this.monitor = monitor;
     this.clock = clock;
-    this.participantId = participantId;
+    this.ownParticipantId = ownParticipantId;
     this.seenEvents =
         Collections.synchronizedMap(
             new LinkedHashMap<String, Boolean>(16, 0.75f, true) {
@@ -196,7 +202,7 @@ public class TmfCatalogEventAuditor {
             .put(ATTR_TMF_ID, tmfId);
     putIfPresent(attributes, DOMAIN_ID_ATTRIBUTES.get(kind.domain()), externalId);
     putIfPresent(attributes, ATTR_EVENT_ID, asString(notification.get(FIELD_EVENT_ID)));
-    putIfPresent(attributes, ATTR_PARTICIPANT_ID, participantId);
+    putIfPresent(attributes, ATTR_PARTICIPANT_ID, ownParticipantId.forContext(null));
     putIfPresent(attributes, ATTR_LIFECYCLE_STATUS, asString(entity.get(FIELD_LIFECYCLE_STATUS)));
     if (DOMAIN_CONTRACT_DEFINITION.equals(kind.domain())) {
       putIfPresent(

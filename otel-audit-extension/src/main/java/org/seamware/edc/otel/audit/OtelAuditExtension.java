@@ -39,6 +39,7 @@ import org.eclipse.edc.web.spi.WebService;
 import org.eclipse.edc.web.spi.configuration.PortMapping;
 import org.eclipse.edc.web.spi.configuration.PortMappingRegistry;
 import org.seamware.edc.otel.OtelCoreExtension;
+import org.seamware.edc.otel.OwnParticipantId;
 
 /**
  * Registers an {@link AuditEventSubscriber} that emits OpenTelemetry audit logs for every contract
@@ -142,14 +143,14 @@ public class OtelAuditExtension implements ServiceExtension {
       monitor.info("Otel Audit: disabled via " + OtelCoreExtension.ENABLED_SETTING);
       return;
     }
-    var participantId = OtelCoreExtension.participantId(context.getConfig());
+    var ownParticipantId = OwnParticipantId.from(context);
     if (enabled) {
       var subscriber =
           new AuditEventSubscriber(
               otelLogger,
               monitor,
               clock,
-              participantId,
+              ownParticipantId,
               new AgreementPartiesCache(agreementCacheSize));
       eventRouter.register(ContractNegotiationEvent.class, subscriber);
       eventRouter.register(TransferProcessEvent.class, subscriber);
@@ -158,7 +159,7 @@ public class OtelAuditExtension implements ServiceExtension {
     }
 
     if (catalogEnabled) {
-      initializeCatalogAudit(context, monitor, participantId);
+      initializeCatalogAudit(context, monitor, ownParticipantId);
     } else {
       monitor.info("Otel Audit: catalog audit disabled via edc.otel.audit.catalog.enabled");
     }
@@ -181,7 +182,7 @@ public class OtelAuditExtension implements ServiceExtension {
   }
 
   private void initializeCatalogAudit(
-      ServiceExtensionContext context, Monitor monitor, String participantId) {
+      ServiceExtensionContext context, Monitor monitor, OwnParticipantId ownParticipantId) {
     var config = context.getConfig();
     if (!config.getBoolean(TMF_ENABLED_SETTING, false)) {
       monitor.info(
@@ -216,7 +217,7 @@ public class OtelAuditExtension implements ServiceExtension {
 
     var auditor =
         new TmfCatalogEventAuditor(
-            otelLogger, monitor, clock, catalogDedupCacheSize, participantId);
+            otelLogger, monitor, clock, catalogDedupCacheSize, ownParticipantId);
     portMappingRegistry.register(
         new PortMapping(
             TMF_EVENTS_CONTEXT,

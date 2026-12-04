@@ -32,6 +32,7 @@ import java.util.Map;
 import org.eclipse.edc.spi.monitor.Monitor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.seamware.edc.otel.OwnParticipantId;
 
 public class TmfCatalogEventAuditorTest {
 
@@ -55,7 +56,7 @@ public class TmfCatalogEventAuditorTest {
             mock(Monitor.class),
             Clock.systemUTC(),
             100,
-            "urn:connector:fdsc-edc");
+            OwnParticipantId.fixed("urn:connector:fdsc-edc"));
   }
 
   @Test
