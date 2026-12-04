@@ -38,7 +38,6 @@ import org.eclipse.edc.connector.controlplane.contract.spi.event.contractnegotia
 import org.eclipse.edc.connector.controlplane.contract.spi.event.contractnegotiation.ContractNegotiationEvent;
 import org.eclipse.edc.connector.controlplane.contract.spi.event.contractnegotiation.ContractNegotiationFinalized;
 import org.eclipse.edc.connector.controlplane.contract.spi.event.contractnegotiation.ContractNegotiationRequested;
-import org.eclipse.edc.connector.controlplane.contract.spi.event.contractnegotiation.ContractNegotiationTerminated;
 import org.eclipse.edc.connector.controlplane.contract.spi.types.agreement.ContractAgreement;
 import org.eclipse.edc.connector.controlplane.contract.spi.types.offer.ContractOffer;
 import org.eclipse.edc.connector.controlplane.transfer.spi.event.TransferProcessEvent;
@@ -77,13 +76,12 @@ public class AuditEventSubscriberTest {
             loggerProvider.get("test"),
             monitor,
             Clock.systemUTC(),
-            100,
             SELF,
             new AgreementPartiesCache(100));
   }
 
   @Test
-  void negotiationEventsAreAuditedWithPreviousState() {
+  void negotiationEventsAreAudited() {
     var offer =
         ContractOffer.Builder.newInstance()
             .id("offer-1")
@@ -96,7 +94,6 @@ public class AuditEventSubscriberTest {
 
     var records = exporter.getFinishedLogRecordItems();
     assertEquals(2, records.size());
-    assertNull(attr(records.get(0), AuditEventSubscriber.ATTR_STATE_PREVIOUS));
 
     var agreed = records.get(1);
     assertEquals(Severity.INFO, agreed.getSeverity());
@@ -105,8 +102,8 @@ public class AuditEventSubscriberTest {
     assertEquals("ContractNegotiationAgreed", attr(agreed, AuditEventSubscriber.ATTR_EVENT_TYPE));
     assertEquals("contract_negotiation", attr(agreed, AuditEventSubscriber.ATTR_DOMAIN));
     assertEquals("cn-1", attr(agreed, AuditEventSubscriber.ATTR_NEGOTIATION_ID));
-    assertEquals("REQUESTED", attr(agreed, AuditEventSubscriber.ATTR_STATE_PREVIOUS));
     assertEquals("AGREED", attr(agreed, AuditEventSubscriber.ATTR_STATE_NEW));
+    assertNull(attr(agreed, "audit.state.previous"));
     assertEquals("provider", attr(agreed, AuditEventSubscriber.ATTR_COUNTERPARTY_ID));
     assertEquals(
         "http://provider/protocol", attr(agreed, AuditEventSubscriber.ATTR_COUNTERPARTY_ADDRESS));
@@ -177,7 +174,6 @@ public class AuditEventSubscriberTest {
                 .get("test"),
             monitor,
             Clock.systemUTC(),
-            100,
             null,
             new AgreementPartiesCache(100));
 
@@ -248,15 +244,6 @@ public class AuditEventSubscriberTest {
   }
 
   @Test
-  void stateIsForgottenAfterFinalState() {
-    subscriber.on(envelope(negotiation(ContractNegotiationTerminated.Builder.newInstance(), null)));
-    subscriber.on(envelope(negotiation(ContractNegotiationAgreed.Builder.newInstance(), null)));
-
-    var records = exporter.getFinishedLogRecordItems();
-    assertNull(attr(records.get(1), AuditEventSubscriber.ATTR_STATE_PREVIOUS));
-  }
-
-  @Test
   void transferTerminationIsAuditedAsWarningWithReason() {
     subscriber.on(
         envelope(
@@ -286,7 +273,6 @@ public class AuditEventSubscriberTest {
     assertEquals("Audit: TransferProcessTerminated", terminated.getBodyValue().asString());
     assertEquals("transfer_process", attr(terminated, AuditEventSubscriber.ATTR_DOMAIN));
     assertEquals("tp-1", attr(terminated, AuditEventSubscriber.ATTR_TRANSFER_ID));
-    assertEquals("REQUESTED", attr(terminated, AuditEventSubscriber.ATTR_STATE_PREVIOUS));
     assertEquals("TERMINATED", attr(terminated, AuditEventSubscriber.ATTR_STATE_NEW));
     assertEquals("asset-1", attr(terminated, AuditEventSubscriber.ATTR_ASSET_ID));
     assertEquals("agreement-1", attr(terminated, AuditEventSubscriber.ATTR_CONTRACT_ID));
@@ -372,7 +358,6 @@ public class AuditEventSubscriberTest {
             loggerProvider.get("test"),
             monitor,
             Clock.systemUTC(),
-            100,
             SELF,
             new AgreementPartiesCache(1));
 
@@ -392,7 +377,7 @@ public class AuditEventSubscriberTest {
     when(failingLogger.logRecordBuilder()).thenThrow(new IllegalStateException("exporter down"));
     var failingSubscriber =
         new AuditEventSubscriber(
-            failingLogger, monitor, Clock.systemUTC(), 100, SELF, new AgreementPartiesCache(100));
+            failingLogger, monitor, Clock.systemUTC(), SELF, new AgreementPartiesCache(100));
 
     failingSubscriber.on(
         envelope(negotiation(ContractNegotiationRequested.Builder.newInstance(), null)));

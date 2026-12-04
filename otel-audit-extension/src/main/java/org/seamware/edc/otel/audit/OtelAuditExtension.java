@@ -50,7 +50,7 @@ public class OtelAuditExtension implements ServiceExtension {
 
   public static final String NAME = "OpenTelemetry Audit";
 
-  private static final String DEFAULT_STATE_CACHE_SIZE = "10000";
+  private static final String DEFAULT_CACHE_SIZE = "10000";
   private static final String TMF_EVENTS_CONTEXT = "tmfevents";
   private static final int TMF_EVENTS_PORT = 8688;
   private static final String TMF_EVENTS_PATH = "/tmf-events";
@@ -70,17 +70,11 @@ public class OtelAuditExtension implements ServiceExtension {
   private boolean enabled;
 
   @Setting(
-      key = "edc.otel.audit.state-cache.size",
-      description = "Max number of entities whose last state is kept to report the previous state",
-      defaultValue = DEFAULT_STATE_CACHE_SIZE)
-  private int stateCacheSize;
-
-  @Setting(
       key = "edc.otel.audit.agreement-cache.size",
       description =
           "Max number of finalized agreements kept to add the shared agreement id and parties to"
               + " transfer records",
-      defaultValue = DEFAULT_STATE_CACHE_SIZE)
+      defaultValue = DEFAULT_CACHE_SIZE)
   private int agreementCacheSize;
 
   @Setting(
@@ -115,7 +109,7 @@ public class OtelAuditExtension implements ServiceExtension {
   @Setting(
       key = "edc.otel.audit.catalog.dedup-cache.size",
       description = "Max number of TMForum events remembered to discard duplicated deliveries",
-      defaultValue = DEFAULT_STATE_CACHE_SIZE)
+      defaultValue = DEFAULT_CACHE_SIZE)
   private int catalogDedupCacheSize;
 
   @Configuration private TmfEventsApiConfiguration tmfEventsApiConfiguration;
@@ -155,7 +149,6 @@ public class OtelAuditExtension implements ServiceExtension {
               otelLogger,
               monitor,
               clock,
-              stateCacheSize,
               participantId,
               new AgreementPartiesCache(agreementCacheSize));
       eventRouter.register(ContractNegotiationEvent.class, subscriber);

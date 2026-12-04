@@ -32,7 +32,6 @@ import org.eclipse.edc.spi.event.Event;
 import org.eclipse.edc.spi.event.EventEnvelope;
 import org.eclipse.edc.spi.event.EventSubscriber;
 import org.eclipse.edc.spi.monitor.Monitor;
-import org.seamware.edc.otel.EntityLifecycleTracker;
 import org.seamware.edc.otel.LifecycleStates;
 import org.seamware.edc.otel.ParticipantRole;
 
@@ -42,11 +41,8 @@ import org.seamware.edc.otel.ParticipantRole;
  *
  * <p>Body and attribute names follow the audit logs of partincipant-edc-connector, so the same
  * queries work for both connectors on a shared backend. On top of those, every record carries the
- * domain and the previous and new state of the entity.
- *
- * <p>EDC events do not carry the previous state, so the last state seen per entity is kept in a
- * bounded LRU cache. After a restart the first transition of an in-flight entity is reported
- * without previous state.
+ * domain and the new state of the entity. The previous state is not tracked: it can be derived
+ * downstream from the earlier records of the same entity.
  */
 public class AuditEventSubscriber implements EventSubscriber {
 
@@ -76,7 +72,6 @@ public class AuditEventSubscriber implements EventSubscriber {
   // fdsc-edc additions
   static final String ATTR_DOMAIN = "audit.domain";
   static final String ATTR_EVENT_ID = "event.id";
-  static final String ATTR_STATE_PREVIOUS = "audit.state.previous";
   static final String ATTR_STATE_NEW = "audit.state.new";
 
   static final String BODY_PREFIX = "Audit: ";
@@ -85,8 +80,6 @@ public class AuditEventSubscriber implements EventSubscriber {
   private final Logger otelLogger;
   private final Monitor monitor;
   private final Clock clock;
-  private final EntityLifecycleTracker negotiationTracker;
-  private final EntityLifecycleTracker transferTracker;
   private final String participantId;
   private final AgreementPartiesCache agreementCache;
 
@@ -98,7 +91,6 @@ public class AuditEventSubscriber implements EventSubscriber {
       Logger otelLogger,
       Monitor monitor,
       Clock clock,
-      int maxEntries,
       String participantId,
       AgreementPartiesCache agreementCache) {
     this.otelLogger = otelLogger;
@@ -106,10 +98,6 @@ public class AuditEventSubscriber implements EventSubscriber {
     this.clock = clock;
     this.participantId = participantId;
     this.agreementCache = agreementCache;
-    this.negotiationTracker =
-        new EntityLifecycleTracker(maxEntries, LifecycleStates.NEGOTIATION_FINAL_STATES);
-    this.transferTracker =
-        new EntityLifecycleTracker(maxEntries, LifecycleStates.TRANSFER_FINAL_STATES);
   }
 
   @Override
@@ -130,10 +118,8 @@ public class AuditEventSubscriber implements EventSubscriber {
   private void auditNegotiation(EventEnvelope<?> envelope, ContractNegotiationEvent event) {
     var entityId = event.getContractNegotiationId();
     var newState = LifecycleStates.toState(event.name(), LifecycleStates.NEGOTIATION_EVENT_PREFIX);
-    var previousState =
-        negotiationTracker.track(entityId, newState, envelope.getAt()).previousState();
 
-    var attributes = baseAttributes(envelope, DOMAIN_NEGOTIATION, previousState, newState);
+    var attributes = baseAttributes(envelope, DOMAIN_NEGOTIATION, newState);
     putIfPresent(attributes, ATTR_NEGOTIATION_ID, entityId);
     putIfPresent(attributes, ATTR_COUNTERPARTY_ID, event.getCounterPartyId());
     putIfPresent(attributes, ATTR_COUNTERPARTY_ADDRESS, event.getCounterPartyAddress());
@@ -177,9 +163,8 @@ public class AuditEventSubscriber implements EventSubscriber {
   private void auditTransfer(EventEnvelope<?> envelope, TransferProcessEvent event) {
     var entityId = event.getTransferProcessId();
     var newState = LifecycleStates.toState(event.name(), LifecycleStates.TRANSFER_EVENT_PREFIX);
-    var previousState = transferTracker.track(entityId, newState, envelope.getAt()).previousState();
 
-    var attributes = baseAttributes(envelope, DOMAIN_TRANSFER, previousState, newState);
+    var attributes = baseAttributes(envelope, DOMAIN_TRANSFER, newState);
     putIfPresent(attributes, ATTR_TRANSFER_ID, entityId);
     putIfPresent(attributes, ATTR_ASSET_ID, event.getAssetId());
     putIfPresent(attributes, ATTR_CONTRACT_ID, event.getContractId());
@@ -211,14 +196,13 @@ public class AuditEventSubscriber implements EventSubscriber {
   }
 
   private AttributesBuilder baseAttributes(
-      EventEnvelope<?> envelope, String domain, String previousState, String newState) {
+      EventEnvelope<?> envelope, String domain, String newState) {
     var attributes =
         Attributes.builder()
             .put(ATTR_EVENT_TYPE, eventType(envelope))
             .put(ATTR_DOMAIN, domain)
             .put(ATTR_STATE_NEW, newState);
     putIfPresent(attributes, ATTR_EVENT_ID, envelope.getId());
-    putIfPresent(attributes, ATTR_STATE_PREVIOUS, previousState);
     putIfPresent(attributes, ATTR_PARTICIPANT_ID, participantId);
     return attributes;
   }

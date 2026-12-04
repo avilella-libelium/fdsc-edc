@@ -39,11 +39,11 @@ EDC maps an environment variable to a key by lowercasing it and replacing `_` wi
 `OTEL_EXPORTER_OTLP_ENDPOINT` becomes `otel.exporter.otlp.endpoint`.
 
 > **Keys that contain a hyphen cannot be set with an environment variable.**
-> `EDC_OTEL_AUDIT_STATE_CACHE_SIZE` becomes `edc.otel.audit.state.cache.size`, not
-> `edc.otel.audit.state-cache.size`, so EDC ignores it without any warning. Set these keys in the
+> `EDC_OTEL_AUDIT_AGREEMENT_CACHE_SIZE` becomes `edc.otel.audit.agreement.cache.size`, not
+> `edc.otel.audit.agreement-cache.size`, so EDC ignores it without any warning. Set these keys in the
 > properties file or as `-D` system properties (for example through `JAVA_TOOL_OPTIONS`):
-> `state-cache.size`, `catalog.callback-url`, `catalog.retry-interval`, `catalog.dedup-cache.size`,
-> `reason.max-distinct`.
+> `agreement-cache.size`, `state-cache.size` (metrics), `catalog.callback-url`,
+> `catalog.retry-interval`, `catalog.dedup-cache.size`, `reason.max-distinct`.
 > You only need them to change the defaults, which work for a normal deployment.
 
 ## 2. OTLP export
@@ -134,7 +134,6 @@ The business metrics (section 5) use `edc-otel`.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `edc.otel.audit.enabled` (env `EDC_OTEL_AUDIT_ENABLED`) | `true` | Turns negotiation/transfer audit on or off. It does not affect catalog audit (section 4) |
-| `edc.otel.audit.state-cache.size` | `10000` | Maximum number of entities whose last state is kept in memory, used to fill in `audit.state.previous` |
 | `edc.otel.audit.agreement-cache.size` | `10000` | Maximum number of finalized agreements kept in memory, used to fill in `contract.agreement.id`, `participant.provider` and `participant.consumer` on transfer records |
 
 ### Attributes
@@ -148,7 +147,6 @@ carried by the EDC event are omitted, never emitted empty.
 | `event.id` | all | EDC event envelope id |
 | `audit.domain` | all | `contract_negotiation` or `transfer_process` |
 | `audit.state.new` | all | New state, e.g. `REQUESTED`, `FINALIZED`, `PROVISIONING_REQUESTED` |
-| `audit.state.previous` | all except the first transition | Previous state seen by this process (see [limitations](#8-known-limitations)) |
 | `participant.id` | all | Id of this connector (`edc.participant.id`), as is. Omitted when not set |
 | `participant.role` | negotiation, transfer | `provider` or `consumer`, role of this connector. See below how it is derived. Omitted when it cannot be determined |
 | `negotiation.id` | negotiation | Contract negotiation id |
@@ -480,20 +478,17 @@ Most likely causes first:
 
 ## 8. Known limitations
 
-- **Single replica only (deduplication is in memory).** The state cache of the negotiation/transfer
-  audit, the catalog deduplication cache and the duration tracking of the metrics are all held in
-  memory, in each process. With more than one controlplane replica:
+- **Single replica only (deduplication is in memory).** The agreement cache of the
+  negotiation/transfer audit, the catalog deduplication cache and the duration tracking of the
+  metrics are all held in memory, in each process. With more than one controlplane replica:
   - the same catalog notification delivered again to a different replica is audited twice;
-  - `audit.state.previous` may be missing or out of date when consecutive transitions of an entity
-    run on different replicas;
   - durations are not recorded when an entity's first and final states are handled by different
     replicas;
   - transfer records lack `contract.agreement.id`, `participant.provider` and
     `participant.consumer` when the negotiation was finalized on another replica.
 
-  After a restart, the caches start empty: the first transition of each in-flight entity has no
-  `audit.state.previous`, and transfers of agreements finalized before the restart lack the three
-  attributes above.
+  After a restart, the caches start empty: transfers of agreements finalized before the restart
+  lack the three attributes above.
 - **Physical deletions in the catalog are not audited.** The connector does not subscribe to
   `…DeleteEvent`. This is on purpose: the Marketplace never deletes catalog entities, it retires
   them with `lifecycleStatus`, and that change is audited (`state_changed` / `updated`). An entity
@@ -503,4 +498,7 @@ Most likely causes first:
   again.
 - **Hub subscriptions are never removed.** They stay in TMForum after shutdown, so later starts get
   a 409, which is expected. If the callback URL changes, the old subscriptions still point to the
-  old URL until someone deletes them in TMForum (`DELETE <productCatalogApi>/hub/<id>`).
+  old URL until someone deletes them in TMForum (`DELETE <productCatalogApi>/hub/<id>`). This is on
+  purpose: deleting them on shutdown would open a window in which catalog changes are not audited
+  during every restart, would cut off other replicas that share the callback, and would not run
+  after a crash anyway.
