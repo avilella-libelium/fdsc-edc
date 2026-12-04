@@ -18,8 +18,10 @@ package org.seamware.edc.otel.audit;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import okhttp3.MediaType;
@@ -34,6 +36,10 @@ import org.eclipse.edc.spi.monitor.Monitor;
  * start is idempotent and several replicas can share the callback without erroring. Note this only
  * covers the subscription itself: event deduplication in {@link TmfCatalogEventAuditor} is a
  * per-process cache and does not dedupe deliveries across replicas.
+ *
+ * <p>On a graceful shutdown it can delete the subscriptions it created. TMForum does not return the
+ * id of an existing subscription with the 409, so subscriptions left by an earlier process (e.g.
+ * after a crash) are kept and cannot be deleted from here.
  */
 public class TmfHubSubscriber {
 
@@ -47,6 +53,9 @@ public class TmfHubSubscriber {
           "ProductOfferingStateChangeEvent");
 
   private static final MediaType JSON = MediaType.get("application/json");
+  private static final String FIELD_ID = "id";
+  // bounds how long a shutdown can wait for in-flight subscriptions and for each deletion
+  private static final Duration SHUTDOWN_TIMEOUT = Duration.ofSeconds(5);
 
   private final OkHttpClient httpClient;
   private final ObjectMapper objectMapper;
@@ -55,7 +64,13 @@ public class TmfHubSubscriber {
   private final String hubUrl;
   private final String callbackUrl;
   private final long retryIntervalSeconds;
+  private final boolean unsubscribeOnStop;
+  // event type -> id of the subscription this process created
+  private final Map<String, String> createdSubscriptions = new ConcurrentHashMap<>();
 
+  /**
+   * @param unsubscribeOnStop deletes the subscriptions created by this process on {@link #stop()}
+   */
   public TmfHubSubscriber(
       OkHttpClient httpClient,
       ObjectMapper objectMapper,
@@ -63,7 +78,8 @@ public class TmfHubSubscriber {
       ScheduledExecutorService executor,
       String productCatalogApi,
       String callbackUrl,
-      long retryIntervalSeconds) {
+      long retryIntervalSeconds,
+      boolean unsubscribeOnStop) {
     this.httpClient = httpClient;
     this.objectMapper = objectMapper;
     this.monitor = monitor;
@@ -71,6 +87,7 @@ public class TmfHubSubscriber {
     this.hubUrl = productCatalogApi.replaceAll("/+$", "") + "/hub";
     this.callbackUrl = callbackUrl;
     this.retryIntervalSeconds = retryIntervalSeconds;
+    this.unsubscribeOnStop = unsubscribeOnStop;
   }
 
   public void start() {
@@ -79,6 +96,37 @@ public class TmfHubSubscriber {
 
   public void stop() {
     executor.shutdownNow();
+    if (!unsubscribeOnStop) {
+      return;
+    }
+    try {
+      // a subscription created while stopping would otherwise be left behind
+      executor.awaitTermination(SHUTDOWN_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    createdSubscriptions.forEach(this::unsubscribe);
+    createdSubscriptions.clear();
+  }
+
+  private void unsubscribe(String eventType, String id) {
+    var request = new Request.Builder().url(hubUrl + "/" + id).delete().build();
+    var call = httpClient.newCall(request);
+    call.timeout().timeout(SHUTDOWN_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+    try (var response = call.execute()) {
+      // 404: already deleted, e.g. by hand
+      if (response.isSuccessful() || response.code() == 404) {
+        monitor.info("Otel Audit: removed TMForum subscription " + id + " for " + eventType);
+      } else {
+        monitor.warning(
+            String.format(
+                "Otel Audit: could not remove TMForum subscription %s for %s, TMForum answered %s",
+                id, eventType, response.code()));
+      }
+    } catch (IOException | RuntimeException e) {
+      monitor.warning(
+          "Otel Audit: could not remove TMForum subscription " + id + " for " + eventType, e);
+    }
   }
 
   void subscribe(String eventType) {
@@ -89,7 +137,10 @@ public class TmfHubSubscriber {
       var request = new Request.Builder().url(hubUrl).post(RequestBody.create(body, JSON)).build();
       try (var response = httpClient.newCall(request).execute()) {
         switch (response.code()) {
-          case 201 -> monitor.info("Otel Audit: subscribed to TMForum " + eventType);
+          case 201 -> {
+            remember(eventType, response.body() != null ? response.body().string() : null);
+            monitor.info("Otel Audit: subscribed to TMForum " + eventType);
+          }
           case 409 ->
               monitor.info("Otel Audit: TMForum subscription already exists for " + eventType);
           default -> retry(eventType, "TMForum answered " + response.code(), null);
@@ -98,6 +149,26 @@ public class TmfHubSubscriber {
     } catch (IOException | RuntimeException e) {
       retry(eventType, e.getMessage(), e);
     }
+  }
+
+  private void remember(String eventType, String body) {
+    String id = null;
+    try {
+      var node = body == null || body.isBlank() ? null : objectMapper.readTree(body).get(FIELD_ID);
+      id = node != null && node.isTextual() ? node.asText() : null;
+    } catch (IOException e) {
+      // handled below: the subscription works, it just cannot be removed on shutdown
+    }
+    if (id == null) {
+      if (unsubscribeOnStop) {
+        monitor.warning(
+            "Otel Audit: TMForum returned no subscription id for "
+                + eventType
+                + ", it will not be removed on shutdown");
+      }
+      return;
+    }
+    createdSubscriptions.put(eventType, id);
   }
 
   private void retry(String eventType, String reason, Throwable cause) {

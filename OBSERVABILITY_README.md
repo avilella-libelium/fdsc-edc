@@ -256,11 +256,13 @@ the connector back for each change, and the connector turns each call into an au
 | `web.http.tmfevents.port` (env `WEB_HTTP_TMFEVENTS_PORT`) | `8688` | Port where the connector listens for TMForum callbacks |
 | `web.http.tmfevents.path` (env `WEB_HTTP_TMFEVENTS_PATH`) | `/tmf-events` | Path where the connector listens for TMForum callbacks |
 | `edc.otel.audit.catalog.retry-interval` | `30` | **Seconds** between attempts when a hub subscription fails |
+| `edc.otel.audit.catalog.unsubscribe` (env `EDC_OTEL_AUDIT_CATALOG_UNSUBSCRIBE`) | `true` | On graceful shutdown, deletes the hub subscriptions this process created. Turn it off when several replicas share the callback URL, or a replica that stops would cut off the others |
 | `edc.otel.audit.catalog.dedup-cache.size` | `10000` | Number of TMForum events remembered in memory, used to drop duplicate deliveries |
 
 With the defaults and `edc.hostname=fdsc-edc`, the callback is
 `http://fdsc-edc:8688/tmf-events?secret=<secret>`. If the secret changes, the subscriptions
-registered with the old one stay in TMForum and their calls are rejected: delete them from the hub.
+registered with the old one stay in TMForum and their calls are rejected: delete them from the hub
+(a graceful shutdown with the old secret already removes them, see below).
 
 ### Prerequisites
 
@@ -282,7 +284,9 @@ registered with the old one stay in TMForum and their calls are rejected: delete
 
 No other step is needed. At startup the connector registers the **6 hub subscriptions** on its
 own. It retries every `retry-interval` seconds until TMForum accepts each one. If a subscription
-already exists from an earlier start (TMForum answers 409), the connector takes it as done.
+already exists from an earlier start (TMForum answers 409), the connector takes it as done. On a
+graceful shutdown it deletes the subscriptions it created (`Otel Audit: removed TMForum subscription
+…`), unless `edc.otel.audit.catalog.unsubscribe=false`.
 
 Expected startup log:
 
@@ -514,9 +518,9 @@ Most likely causes first:
 - **Catalog changes made while the connector is down are not audited.** TMForum sends each
   notification only at the moment of the change. There is no catch-up when the connector starts
   again.
-- **Hub subscriptions are never removed.** They stay in TMForum after shutdown, so later starts get
-  a 409, which is expected. If the callback URL changes, the old subscriptions still point to the
-  old URL until someone deletes them in TMForum (`DELETE <productCatalogApi>/hub/<id>`). This is on
-  purpose: deleting them on shutdown would open a window in which catalog changes are not audited
-  during every restart, would cut off other replicas that share the callback, and would not run
-  after a crash anyway.
+- **Only the hub subscriptions created by the running process are removed.** On a graceful
+  shutdown the connector deletes the subscriptions it created (`edc.otel.audit.catalog.unsubscribe`).
+  After a crash or a kill they stay in TMForum: the next start gets a 409 and keeps using them, but
+  TMForum does not return their id, so they are not removed on the following shutdown either. If
+  the callback URL changes in the meantime, delete the old ones in TMForum
+  (`DELETE <productCatalogApi>/hub/<id>`).

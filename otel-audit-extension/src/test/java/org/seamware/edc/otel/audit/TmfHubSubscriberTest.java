@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -38,6 +39,7 @@ import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okio.Buffer;
+import okio.Timeout;
 import org.eclipse.edc.spi.monitor.Monitor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -61,15 +63,20 @@ public class TmfHubSubscriberTest {
     call = mock(Call.class);
     executor = mock(ScheduledExecutorService.class);
     when(httpClient.newCall(any())).thenReturn(call);
-    subscriber =
-        new TmfHubSubscriber(
-            httpClient,
-            new ObjectMapper(),
-            mock(Monitor.class),
-            executor,
-            CATALOG_API,
-            CALLBACK,
-            30);
+    when(call.timeout()).thenReturn(new Timeout());
+    subscriber = subscriber(true);
+  }
+
+  private TmfHubSubscriber subscriber(boolean unsubscribeOnStop) {
+    return new TmfHubSubscriber(
+        httpClient,
+        new ObjectMapper(),
+        mock(Monitor.class),
+        executor,
+        CATALOG_API,
+        CALLBACK,
+        30,
+        unsubscribeOnStop);
   }
 
   @Test
@@ -125,13 +132,69 @@ public class TmfHubSubscriberTest {
     verify(executor, times(TmfHubSubscriber.EVENT_TYPES.size())).execute(any(Runnable.class));
   }
 
+  @Test
+  void createdSubscriptionsAreDeletedOnStop() throws Exception {
+    when(call.execute()).thenReturn(response(201, "{\"id\":\"sub-1\"}")).thenReturn(response(204));
+    subscriber.subscribe(EVENT_TYPE);
+
+    subscriber.stop();
+
+    var captor = ArgumentCaptor.forClass(Request.class);
+    verify(httpClient, times(2)).newCall(captor.capture());
+    var delete = captor.getAllValues().get(1);
+    assertEquals("DELETE", delete.method());
+    assertEquals(
+        "http://tmforum:8632/tmf-api/productCatalogManagement/v4/hub/sub-1",
+        delete.url().toString());
+    verify(executor).shutdownNow();
+  }
+
+  @Test
+  void existingSubscriptionsAreNotDeletedOnStop() throws Exception {
+    // the 409 carries no id: the subscription belongs to an earlier process
+    when(call.execute()).thenReturn(response(409));
+    subscriber.subscribe(EVENT_TYPE);
+
+    subscriber.stop();
+
+    verify(httpClient, times(1)).newCall(any());
+  }
+
+  @Test
+  void subscriptionsAreKeptWhenUnsubscribeIsOff() throws Exception {
+    var keeping = subscriber(false);
+    when(call.execute()).thenReturn(response(201, "{\"id\":\"sub-1\"}"));
+    keeping.subscribe(EVENT_TYPE);
+
+    keeping.stop();
+
+    verify(httpClient, times(1)).newCall(any());
+    verify(executor, never()).awaitTermination(any(Long.class), any());
+  }
+
+  @Test
+  void failedDeletionDoesNotBreakTheShutdown() throws Exception {
+    when(call.execute())
+        .thenReturn(response(201, "{\"id\":\"sub-1\"}"))
+        .thenThrow(new IOException("connection refused"));
+    subscriber.subscribe(EVENT_TYPE);
+
+    subscriber.stop();
+
+    verify(httpClient, times(2)).newCall(any());
+  }
+
   private static Response response(int code) {
+    return response(code, "");
+  }
+
+  private static Response response(int code, String body) {
     return new Response.Builder()
         .request(new Request.Builder().url(CATALOG_API).build())
         .protocol(Protocol.HTTP_1_1)
         .code(code)
         .message("")
-        .body(ResponseBody.create("", MediaType.get("application/json")))
+        .body(ResponseBody.create(body, MediaType.get("application/json")))
         .build();
   }
 }

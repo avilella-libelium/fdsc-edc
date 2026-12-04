@@ -108,6 +108,14 @@ public class OtelAuditExtension implements ServiceExtension {
   private long catalogRetryInterval;
 
   @Setting(
+      key = "edc.otel.audit.catalog.unsubscribe",
+      description =
+          "Deletes the TMForum hub subscriptions created by this process on graceful shutdown. Turn"
+              + " it off when several replicas share the callback URL",
+      defaultValue = "true")
+  private boolean catalogUnsubscribe;
+
+  @Setting(
       key = "edc.otel.audit.catalog.dedup-cache.size",
       description = "Max number of TMForum events remembered to discard duplicated deliveries",
       defaultValue = DEFAULT_CACHE_SIZE)
@@ -243,7 +251,8 @@ public class OtelAuditExtension implements ServiceExtension {
             executor,
             productCatalogApi,
             withSecret(callbackUrl, secret),
-            catalogRetryInterval);
+            catalogRetryInterval,
+            catalogUnsubscribe);
     // the secret is never logged
     monitor.info("Otel Audit: catalog audit via TMForum notifications, callback " + callbackUrl);
   }
