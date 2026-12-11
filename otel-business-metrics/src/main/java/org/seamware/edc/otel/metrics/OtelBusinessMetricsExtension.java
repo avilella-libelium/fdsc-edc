@@ -19,11 +19,8 @@ package org.seamware.edc.otel.metrics;
 import io.opentelemetry.api.metrics.Meter;
 import org.eclipse.edc.connector.controlplane.contract.spi.event.contractnegotiation.ContractNegotiationEvent;
 import org.eclipse.edc.connector.controlplane.transfer.spi.event.TransferProcessEvent;
-import org.eclipse.edc.runtime.metamodel.annotation.Configuration;
 import org.eclipse.edc.runtime.metamodel.annotation.Extension;
 import org.eclipse.edc.runtime.metamodel.annotation.Inject;
-import org.eclipse.edc.runtime.metamodel.annotation.Setting;
-import org.eclipse.edc.runtime.metamodel.annotation.Settings;
 import org.eclipse.edc.spi.event.EventRouter;
 import org.eclipse.edc.spi.system.ServiceExtension;
 import org.eclipse.edc.spi.system.ServiceExtensionContext;
@@ -37,11 +34,6 @@ import org.seamware.edc.otel.OtelCoreExtension;
 public class OtelBusinessMetricsExtension implements ServiceExtension {
 
   public static final String NAME = "OpenTelemetry Business Metrics";
-
-  private static final String DEFAULT_STATE_CACHE_SIZE = "10000";
-  private static final String DEFAULT_MAX_DISTINCT_REASONS = "50";
-
-  @Configuration private BusinessMetricsConfig config;
 
   @Inject private EventRouter eventRouter;
 
@@ -59,39 +51,18 @@ public class OtelBusinessMetricsExtension implements ServiceExtension {
       monitor.info("Otel Metrics: disabled via " + OtelCoreExtension.ENABLED_SETTING);
       return;
     }
-    if (!config.enabled()) {
-      monitor.info("Otel Metrics: disabled via edc.otel.metrics.business.enabled");
+    var config = BusinessMetricsConfig.fromConfig(context.getConfig());
+    if (!config.isEnabled()) {
+      monitor.info("Otel Metrics: disabled via " + BusinessMetricsConfig.ENABLED_KEY);
       return;
     }
 
     var subscriber =
         new BusinessMetricsEventSubscriber(
-            meter, monitor, config.stateCacheSize(), config.maxDistinctReasons());
+            meter, monitor, config.getStateCacheSize(), config.getMaxDistinctReasons());
     eventRouter.register(ContractNegotiationEvent.class, subscriber);
     eventRouter.register(TransferProcessEvent.class, subscriber);
 
     monitor.info("Otel Business Metrics Extension initialized successfully");
   }
-
-  /** Business metrics settings, grouped as EDC injects them. */
-  @Settings
-  record BusinessMetricsConfig(
-      @Setting(
-              key = "edc.otel.metrics.business.enabled",
-              description =
-                  "Enables OpenTelemetry business metrics for negotiation and transfer events",
-              defaultValue = "true")
-          boolean enabled,
-      @Setting(
-              key = "edc.otel.metrics.business.state-cache.size",
-              description =
-                  "Max number of entities per domain whose lifecycle is tracked for durations",
-              defaultValue = DEFAULT_STATE_CACHE_SIZE)
-          int stateCacheSize,
-      @Setting(
-              key = "edc.otel.metrics.business.reason.max-distinct",
-              description =
-                  "Max distinct transfer termination/suspension reasons before using 'other'",
-              defaultValue = DEFAULT_MAX_DISTINCT_REASONS)
-          int maxDistinctReasons) {}
 }

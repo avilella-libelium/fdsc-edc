@@ -32,11 +32,8 @@ import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.export.MetricExporter;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
 import java.util.concurrent.TimeUnit;
-import org.eclipse.edc.runtime.metamodel.annotation.Configuration;
 import org.eclipse.edc.runtime.metamodel.annotation.Extension;
 import org.eclipse.edc.runtime.metamodel.annotation.Provides;
-import org.eclipse.edc.runtime.metamodel.annotation.Setting;
-import org.eclipse.edc.runtime.metamodel.annotation.Settings;
 import org.eclipse.edc.spi.monitor.Monitor;
 import org.eclipse.edc.spi.system.ServiceExtension;
 import org.eclipse.edc.spi.system.ServiceExtensionContext;
@@ -62,12 +59,10 @@ public class OtelCoreExtension implements ServiceExtension {
   public static final String NAME = "OpenTelemetry Core";
 
   /** EDC setting holding the id of this connector, emitted as is (DID or not). */
-  public static final String PARTICIPANT_ID_SETTING = "edc.participant.id";
+  public static final String PARTICIPANT_ID_SETTING = OtelCoreConfig.PARTICIPANT_ID_KEY;
 
   /** EDC setting that turns all OpenTelemetry extensions on. */
-  public static final String ENABLED_SETTING = "edc.otel.enabled";
-
-  private static final String DEFAULT_ENABLED = "false";
+  public static final String ENABLED_SETTING = OtelCoreConfig.ENABLED_KEY;
 
   /** Instrumentation scope of the audit log records, shared with participant-edc-connector. */
   static final String AUDIT_SCOPE_NAME = "edc-audit";
@@ -77,8 +72,6 @@ public class OtelCoreExtension implements ServiceExtension {
 
   /** Max wait per signal for the last batch to be exported on shutdown. */
   private static final long SHUTDOWN_TIMEOUT_SECONDS = 10;
-
-  @Configuration private OtelCoreConfig config;
 
   private Monitor monitor;
   private SdkLoggerProvider sdkLoggerProvider;
@@ -92,21 +85,22 @@ public class OtelCoreExtension implements ServiceExtension {
   @Override
   public void initialize(ServiceExtensionContext context) {
     monitor = context.getMonitor();
-    if (!config.enabled()) {
+    var config = OtelCoreConfig.fromConfig(context.getConfig());
+    if (!config.isEnabled()) {
       var noop = OpenTelemetry.noop();
       context.registerService(Logger.class, noop.getLogsBridge().get(AUDIT_SCOPE_NAME));
       context.registerService(Meter.class, noop.getMeter(METRICS_SCOPE_NAME));
       monitor.info("Otel Core: disabled via " + ENABLED_SETTING + ", no telemetry is exported");
       return;
     }
-    var exportConfig = resolveExportConfig();
+    var exportConfig = resolveExportConfig(config);
     var resource =
         OtlpExportConfig.resource(
-            config.serviceName(),
-            config.resourceAttributes(),
-            config.serviceNamespace(),
+            config.getServiceName(),
+            config.getResourceAttributes(),
+            config.getServiceNamespace(),
             context.getRuntimeId(),
-            participantId(context.getConfig()));
+            config.getParticipantId());
 
     monitor.info(
         String.format(
@@ -168,24 +162,24 @@ public class OtelCoreExtension implements ServiceExtension {
    * Resolves the exporter configuration. An unsupported protocol falls back to the default one
    * instead of failing the connector startup: telemetry must never take the connector down.
    */
-  private OtlpExportConfig resolveExportConfig() {
+  private OtlpExportConfig resolveExportConfig(OtelCoreConfig config) {
     try {
-      return resolveExportConfigFor(config.otlpProtocol());
+      return resolveExportConfigFor(config, config.getOtlpProtocol());
     } catch (IllegalArgumentException e) {
       monitor.warning(
           "Otel Core: " + e.getMessage() + ", falling back to the default OTLP protocol");
-      return resolveExportConfigFor(null);
+      return resolveExportConfigFor(config, null);
     }
   }
 
-  private OtlpExportConfig resolveExportConfigFor(String protocol) {
+  private static OtlpExportConfig resolveExportConfigFor(OtelCoreConfig config, String protocol) {
     return OtlpExportConfig.resolve(
         protocol,
-        config.otlpEndpoint(),
-        config.otlpLogsEndpoint(),
-        config.otlpMetricsEndpoint(),
-        config.edcLogsEndpoint(),
-        config.edcMetricsEndpoint());
+        config.getOtlpEndpoint(),
+        config.getOtlpLogsEndpoint(),
+        config.getOtlpMetricsEndpoint(),
+        config.getEdcLogsEndpoint(),
+        config.getEdcMetricsEndpoint());
   }
 
   /**
@@ -193,13 +187,12 @@ public class OtelCoreExtension implements ServiceExtension {
    * check it to stay idle, and not open the TMForum callback port, when it is disabled.
    */
   public static boolean isEnabled(Config config) {
-    return config.getBoolean(ENABLED_SETTING, Boolean.parseBoolean(DEFAULT_ENABLED));
+    return OtelCoreConfig.fromConfig(config).isEnabled();
   }
 
   /** Id of this connector from {@value #PARTICIPANT_ID_SETTING}, or {@code null} when blank. */
   public static String participantId(Config config) {
-    var value = config.getString(PARTICIPANT_ID_SETTING, null);
-    return value == null || value.isBlank() ? null : value.trim();
+    return OtelCoreConfig.fromConfig(config).getParticipantId();
   }
 
   private static LogRecordExporter logExporter(OtlpExportConfig config) {
@@ -217,67 +210,4 @@ public class OtelCoreExtension implements ServiceExtension {
           OtlpHttpMetricExporter.builder().setEndpoint(config.metricsEndpoint()).build();
     };
   }
-
-  /** Exporter and resource settings, grouped as EDC injects them. */
-  @Settings
-  record OtelCoreConfig(
-      @Setting(
-              key = ENABLED_SETTING,
-              description =
-                  "Enables the OpenTelemetry audit logs and business metrics. When disabled"
-                      + " nothing is exported",
-              defaultValue = DEFAULT_ENABLED)
-          boolean enabled,
-      @Setting(
-              key = "edc.otel.service.namespace",
-              description =
-                  "service.namespace resource attribute. A service.namespace entry in"
-                      + " OTEL_RESOURCE_ATTRIBUTES takes precedence",
-              required = false)
-          String serviceNamespace,
-      @Setting(
-              key = "edc.otel.logs.endpoint",
-              description =
-                  "OTLP endpoint for log export. Overrides the standard"
-                      + " OTEL_EXPORTER_OTLP_* variables",
-              required = false)
-          String edcLogsEndpoint,
-      @Setting(
-              key = "edc.otel.metrics.endpoint",
-              description =
-                  "OTLP endpoint for metric export. Overrides the standard"
-                      + " OTEL_EXPORTER_OTLP_* variables",
-              required = false)
-          String edcMetricsEndpoint,
-      @Setting(
-              key = "otel.exporter.otlp.endpoint",
-              description = "OTEL_EXPORTER_OTLP_ENDPOINT: base OTLP endpoint for logs and metrics",
-              required = false)
-          String otlpEndpoint,
-      @Setting(
-              key = "otel.exporter.otlp.logs.endpoint",
-              description = "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: OTLP endpoint for logs",
-              required = false)
-          String otlpLogsEndpoint,
-      @Setting(
-              key = "otel.exporter.otlp.metrics.endpoint",
-              description = "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: OTLP endpoint for metrics",
-              required = false)
-          String otlpMetricsEndpoint,
-      @Setting(
-              key = "otel.exporter.otlp.protocol",
-              description = "OTEL_EXPORTER_OTLP_PROTOCOL: grpc or http/protobuf",
-              defaultValue = "http/protobuf")
-          String otlpProtocol,
-      @Setting(
-              key = "otel.service.name",
-              description = "OTEL_SERVICE_NAME: service.name of the exported logs and metrics",
-              required = false)
-          String serviceName,
-      @Setting(
-              key = "otel.resource.attributes",
-              description =
-                  "OTEL_RESOURCE_ATTRIBUTES: extra resource attributes as" + " key=value,key=value",
-              required = false)
-          String resourceAttributes) {}
 }

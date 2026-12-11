@@ -38,12 +38,13 @@ import org.junit.jupiter.params.provider.CsvSource;
 public class OtelCoreExtensionTest {
 
   @Test
-  void disabledTelemetryRegistersNoopInstancesAndExportsNothing() throws Exception {
+  void disabledTelemetryRegistersNoopInstancesAndExportsNothing() {
     var context = mock(ServiceExtensionContext.class);
     var monitor = mock(Monitor.class);
     when(context.getMonitor()).thenReturn(monitor);
+    when(context.getConfig())
+        .thenReturn(ConfigFactory.fromMap(Map.of(OtelCoreConfig.ENABLED_KEY, "false")));
     var extension = new OtelCoreExtension();
-    setConfig(extension, config(false));
 
     extension.initialize(context);
 
@@ -59,18 +60,5 @@ public class OtelCoreExtensionTest {
     var settings = value == null ? Map.<String, String>of() : Map.of("edc.otel.enabled", value);
 
     assertEquals(expected, OtelCoreExtension.isEnabled(ConfigFactory.fromMap(settings)));
-  }
-
-  private static OtelCoreExtension.OtelCoreConfig config(boolean enabled) {
-    return new OtelCoreExtension.OtelCoreConfig(
-        enabled, null, null, null, null, null, null, "http/protobuf", null, null);
-  }
-
-  // EDC sets @Configuration fields by reflection
-  private static void setConfig(
-      OtelCoreExtension extension, OtelCoreExtension.OtelCoreConfig config) throws Exception {
-    var field = OtelCoreExtension.class.getDeclaredField("config");
-    field.setAccessible(true);
-    field.set(extension, config);
   }
 }

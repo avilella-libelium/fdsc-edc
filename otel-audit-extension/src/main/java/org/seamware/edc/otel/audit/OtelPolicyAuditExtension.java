@@ -21,12 +21,9 @@ import java.time.Clock;
 import org.eclipse.edc.connector.controlplane.contract.spi.validation.ContractValidationService;
 import org.eclipse.edc.policy.engine.spi.PolicyContext;
 import org.eclipse.edc.policy.engine.spi.PolicyEngine;
-import org.eclipse.edc.runtime.metamodel.annotation.Configuration;
 import org.eclipse.edc.runtime.metamodel.annotation.Extension;
 import org.eclipse.edc.runtime.metamodel.annotation.Inject;
 import org.eclipse.edc.runtime.metamodel.annotation.Provides;
-import org.eclipse.edc.runtime.metamodel.annotation.Setting;
-import org.eclipse.edc.runtime.metamodel.annotation.Settings;
 import org.eclipse.edc.spi.system.ServiceExtension;
 import org.eclipse.edc.spi.system.ServiceExtensionContext;
 import org.seamware.edc.otel.OtelCoreExtension;
@@ -45,10 +42,6 @@ public class OtelPolicyAuditExtension implements ServiceExtension {
 
   public static final String NAME = "OpenTelemetry Policy Audit";
 
-  private static final String POLICY_ENABLED_SETTING = "edc.otel.audit.policy.enabled";
-
-  @Configuration private PolicyAuditConfig config;
-
   @Inject private ContractValidationService contractValidationService;
 
   @Inject private PolicyEngine policyEngine;
@@ -66,12 +59,13 @@ public class OtelPolicyAuditExtension implements ServiceExtension {
   public void initialize(ServiceExtensionContext context) {
     var monitor = context.getMonitor();
     var otelEnabled = OtelCoreExtension.isEnabled(context.getConfig());
-    if (!otelEnabled || !config.enabled()) {
+    var config = otelEnabled ? PolicyAuditConfig.fromConfig(context.getConfig()) : null;
+    if (config == null || !config.isEnabled()) {
       // this extension provides the service, so it registers the original one unchanged
       context.registerService(ContractValidationService.class, contractValidationService);
       monitor.info(
           "Otel Audit: policy audit disabled via "
-              + (otelEnabled ? POLICY_ENABLED_SETTING : OtelCoreExtension.ENABLED_SETTING));
+              + (otelEnabled ? PolicyAuditConfig.ENABLED_KEY : OtelCoreExtension.ENABLED_SETTING));
       return;
     }
 
@@ -79,11 +73,7 @@ public class OtelPolicyAuditExtension implements ServiceExtension {
     policyEngine.registerPostValidator(
         PolicyContext.class,
         new PolicyEvaluationAuditValidator(
-            otelLogger,
-            monitor,
-            clock,
-            ownParticipantId,
-            PolicyEvaluationAuditValidator.parseScopes(config.excludedScopes())));
+            otelLogger, monitor, clock, ownParticipantId, config.getExcludedScopes()));
 
     var auditor = new PolicyDenyAuditor(otelLogger, monitor, clock, ownParticipantId);
     context.registerService(
@@ -92,26 +82,9 @@ public class OtelPolicyAuditExtension implements ServiceExtension {
 
     monitor.info(
         "Otel Audit: policy audit enabled, excluded scopes ["
-            + config.excludedScopes()
+            + String.join(",", config.getExcludedScopes())
             + "], ContractValidationService decorated (delegate "
             + contractValidationService.getClass().getName()
             + ")");
   }
-
-  /** Policy audit settings, grouped as EDC injects them. */
-  @Settings
-  record PolicyAuditConfig(
-      @Setting(
-              key = POLICY_ENABLED_SETTING,
-              description =
-                  "Enables OpenTelemetry audit logs for policy evaluations and rejected requests",
-              defaultValue = "true")
-          boolean enabled,
-      @Setting(
-              key = "edc.otel.audit.policy.excluded.scopes",
-              description =
-                  "Comma-separated policy scopes whose permitted evaluations are not audited. An"
-                      + " entry ending in '*' excludes every scope starting with it",
-              defaultValue = PolicyEvaluationAuditValidator.DEFAULT_EXCLUDED_SCOPES)
-          String excludedScopes) {}
 }

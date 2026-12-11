@@ -72,13 +72,8 @@ public class OtelAuditExtensionTest {
   @InjectMocks private OtelAuditExtension extension;
 
   @BeforeEach
-  void setUp() throws Exception {
+  void setUp() {
     when(context.getMonitor()).thenReturn(monitor);
-    setField("catalogEnabled", true);
-    setField("catalogCallbackSecret", SECRET);
-    setField(
-        "tmfEventsApiConfiguration",
-        new OtelAuditExtension.TmfEventsApiConfiguration(8688, "/tmf-events"));
   }
 
   @Test
@@ -112,10 +107,15 @@ public class OtelAuditExtensionTest {
   }
 
   @Test
-  void explicitCallbackUrlDoesNotNeedTheHostname() throws Exception {
-    setField("catalogCallbackUrl", "http://edc.example:8688/tmf-events");
+  void explicitCallbackUrlDoesNotNeedTheHostname() {
     givenConfig(
-        Map.of("tmfExtension.enabled", "true", "tmfExtension.productCatalogApi", CATALOG_API));
+        Map.of(
+            "tmfExtension.enabled",
+            "true",
+            "tmfExtension.productCatalogApi",
+            CATALOG_API,
+            OtelAuditConfig.CATALOG_CALLBACK_URL_KEY,
+            "http://edc.example:8688/tmf-events"));
 
     extension.initialize(context);
 
@@ -124,9 +124,12 @@ public class OtelAuditExtensionTest {
   }
 
   @Test
-  void catalogAuditIsSkippedWithoutASecret() throws Exception {
-    setField("catalogCallbackSecret", null);
-    givenConfig(Map.of(TMF_ENABLED, "true", TMF_CATALOG_API, CATALOG_API, HOSTNAME, "fdsc-edc"));
+  void catalogAuditIsSkippedWithoutASecret() {
+    var settings =
+        new HashMap<>(
+            Map.of(TMF_ENABLED, "true", TMF_CATALOG_API, CATALOG_API, HOSTNAME, "fdsc-edc"));
+    settings.put("edc.otel.enabled", "true");
+    when(context.getConfig()).thenReturn(ConfigFactory.fromMap(settings));
 
     extension.initialize(context);
 
@@ -159,18 +162,11 @@ public class OtelAuditExtensionTest {
         OtelAuditExtension.withSecret("http://edc:8688/tmf-events?x=1", "s"));
   }
 
-  /** Telemetry is opt-in, so every catalog test enables it. */
+  /** Telemetry is opt-in, so every catalog test enables it, with a callback secret. */
   private void givenConfig(Map<String, String> settings) {
     var withTelemetry = new HashMap<>(settings);
     withTelemetry.put("edc.otel.enabled", "true");
+    withTelemetry.put(OtelAuditConfig.CATALOG_SECRET_KEY, SECRET);
     when(context.getConfig()).thenReturn(ConfigFactory.fromMap(withTelemetry));
-  }
-
-  // EDC sets @Setting and @Configuration fields by reflection; Mockito only injects @Inject
-  // services
-  private void setField(String name, Object value) throws Exception {
-    var field = OtelAuditExtension.class.getDeclaredField(name);
-    field.setAccessible(true);
-    field.set(extension, value);
   }
 }

@@ -24,16 +24,12 @@ import java.util.concurrent.Executors;
 import okhttp3.OkHttpClient;
 import org.eclipse.edc.connector.controlplane.contract.spi.event.contractnegotiation.ContractNegotiationEvent;
 import org.eclipse.edc.connector.controlplane.transfer.spi.event.TransferProcessEvent;
-import org.eclipse.edc.runtime.metamodel.annotation.Configuration;
 import org.eclipse.edc.runtime.metamodel.annotation.Extension;
 import org.eclipse.edc.runtime.metamodel.annotation.Inject;
-import org.eclipse.edc.runtime.metamodel.annotation.Setting;
-import org.eclipse.edc.runtime.metamodel.annotation.Settings;
 import org.eclipse.edc.spi.event.EventRouter;
 import org.eclipse.edc.spi.monitor.Monitor;
 import org.eclipse.edc.spi.system.ServiceExtension;
 import org.eclipse.edc.spi.system.ServiceExtensionContext;
-import org.eclipse.edc.spi.system.configuration.Config;
 import org.eclipse.edc.spi.types.TypeManager;
 import org.eclipse.edc.web.spi.WebService;
 import org.eclipse.edc.web.spi.configuration.PortMapping;
@@ -51,77 +47,7 @@ public class OtelAuditExtension implements ServiceExtension {
 
   public static final String NAME = "OpenTelemetry Audit";
 
-  private static final String DEFAULT_CACHE_SIZE = "10000";
   private static final String TMF_EVENTS_CONTEXT = "tmfevents";
-  private static final int TMF_EVENTS_PORT = 8688;
-  private static final String TMF_EVENTS_PATH = "/tmf-events";
-
-  // same keys as TMFConfig, duplicated to keep this module independent of tmf-extension
-  private static final String TMF_ENABLED_SETTING = "tmfExtension.enabled";
-  private static final String TMF_PRODUCT_CATALOG_API_SETTING = "tmfExtension.productCatalogApi";
-  private static final String HOSTNAME_SETTING = "edc.hostname";
-  private static final String CALLBACK_URL_SETTING = "edc.otel.audit.catalog.callback-url";
-  // no hyphen, so it can be set from an environment variable (e.g. a Kubernetes Secret)
-  private static final String CALLBACK_SECRET_SETTING = "edc.otel.audit.catalog.secret";
-
-  @Setting(
-      key = "edc.otel.audit.enabled",
-      description = "Enables OpenTelemetry audit logs for negotiation and transfer events",
-      defaultValue = "true")
-  private boolean enabled;
-
-  @Setting(
-      key = "edc.otel.audit.agreement-cache.size",
-      description =
-          "Max number of finalized agreements kept to add the shared agreement id and parties to"
-              + " transfer records",
-      defaultValue = DEFAULT_CACHE_SIZE)
-  private int agreementCacheSize;
-
-  @Setting(
-      key = "edc.otel.audit.catalog.enabled",
-      description = "Enables audit logs for catalog changes notified by TMForum",
-      defaultValue = "true")
-  private boolean catalogEnabled;
-
-  @Setting(
-      key = CALLBACK_URL_SETTING,
-      description =
-          "URL TMForum uses to deliver catalog events. Defaults to"
-              + " http://<edc.hostname>:<web.http.tmfevents.port><web.http.tmfevents.path>."
-              + " Catalog audit is skipped when neither this nor edc.hostname is set",
-      required = false)
-  private String catalogCallbackUrl;
-
-  @Setting(
-      key = CALLBACK_SECRET_SETTING,
-      description =
-          "Shared secret added to the callback URL and checked on every TMForum notification."
-              + " Catalog audit is skipped when it is not set",
-      required = false)
-  private String catalogCallbackSecret;
-
-  @Setting(
-      key = "edc.otel.audit.catalog.retry-interval",
-      description = "Seconds between retries when subscription to TMForum fails",
-      defaultValue = "30")
-  private long catalogRetryInterval;
-
-  @Setting(
-      key = "edc.otel.audit.catalog.unsubscribe",
-      description =
-          "Deletes the TMForum hub subscriptions created by this process on graceful shutdown. Turn"
-              + " it off when several replicas share the callback URL",
-      defaultValue = "true")
-  private boolean catalogUnsubscribe;
-
-  @Setting(
-      key = "edc.otel.audit.catalog.dedup-cache.size",
-      description = "Max number of TMForum events remembered to discard duplicated deliveries",
-      defaultValue = DEFAULT_CACHE_SIZE)
-  private int catalogDedupCacheSize;
-
-  @Configuration private TmfEventsApiConfiguration tmfEventsApiConfiguration;
 
   @Inject private EventRouter eventRouter;
 
@@ -151,25 +77,27 @@ public class OtelAuditExtension implements ServiceExtension {
       monitor.info("Otel Audit: disabled via " + OtelCoreExtension.ENABLED_SETTING);
       return;
     }
+    var config = OtelAuditConfig.fromConfig(context.getConfig());
     var ownParticipantId = OwnParticipantId.from(context);
-    if (enabled) {
+    if (config.isEnabled()) {
       var subscriber =
           new AuditEventSubscriber(
               otelLogger,
               monitor,
               clock,
               ownParticipantId,
-              new AgreementPartiesCache(agreementCacheSize));
+              new AgreementPartiesCache(config.getAgreementCacheSize()));
       eventRouter.register(ContractNegotiationEvent.class, subscriber);
       eventRouter.register(TransferProcessEvent.class, subscriber);
     } else {
-      monitor.info("Otel Audit: negotiation/transfer audit disabled via edc.otel.audit.enabled");
+      monitor.info(
+          "Otel Audit: negotiation/transfer audit disabled via " + OtelAuditConfig.ENABLED_KEY);
     }
 
-    if (catalogEnabled) {
-      initializeCatalogAudit(context, monitor, ownParticipantId);
+    if (config.isCatalogEnabled()) {
+      initializeCatalogAudit(config, monitor, ownParticipantId);
     } else {
-      monitor.info("Otel Audit: catalog audit disabled via edc.otel.audit.catalog.enabled");
+      monitor.info("Otel Audit: catalog audit disabled via " + OtelAuditConfig.CATALOG_ENABLED_KEY);
     }
 
     monitor.info("Otel Audit Extension initialized successfully");
@@ -190,47 +118,46 @@ public class OtelAuditExtension implements ServiceExtension {
   }
 
   private void initializeCatalogAudit(
-      ServiceExtensionContext context, Monitor monitor, OwnParticipantId ownParticipantId) {
-    var config = context.getConfig();
-    if (!config.getBoolean(TMF_ENABLED_SETTING, false)) {
+      OtelAuditConfig config, Monitor monitor, OwnParticipantId ownParticipantId) {
+    if (!config.isTmfEnabled()) {
       monitor.info(
-          "Otel Audit: catalog audit skipped, it requires " + TMF_ENABLED_SETTING + "=true");
+          "Otel Audit: catalog audit skipped, it requires "
+              + OtelAuditConfig.TMF_ENABLED_KEY
+              + "=true");
       return;
     }
-    var productCatalogApi = config.getString(TMF_PRODUCT_CATALOG_API_SETTING, null);
+    var productCatalogApi = config.getProductCatalogApi();
     if (productCatalogApi == null) {
       monitor.warning(
-          "Otel Audit: catalog audit skipped, " + TMF_PRODUCT_CATALOG_API_SETTING + " not set");
+          "Otel Audit: catalog audit skipped, "
+              + OtelAuditConfig.TMF_PRODUCT_CATALOG_API_KEY
+              + " not set");
       return;
     }
-    var callbackUrl = callbackUrl(config);
+    var callbackUrl = config.getCatalogCallbackUrl();
     if (callbackUrl == null) {
-      // a localhost fallback would subscribe fine but TMForum could never deliver the events
       monitor.warning(
           "Otel Audit: catalog audit skipped, TMForum needs a reachable callback: set "
-              + HOSTNAME_SETTING
+              + OtelAuditConfig.HOSTNAME_KEY
               + " or "
-              + CALLBACK_URL_SETTING);
+              + OtelAuditConfig.CATALOG_CALLBACK_URL_KEY);
       return;
     }
-    if (catalogCallbackSecret == null || catalogCallbackSecret.isBlank()) {
+    var secret = config.getCatalogSecret();
+    if (secret == null) {
       // without it anyone reaching the port could forge catalog audit records
       monitor.warning(
           "Otel Audit: catalog audit skipped, "
-              + CALLBACK_SECRET_SETTING
+              + OtelAuditConfig.CATALOG_SECRET_KEY
               + " must be set to authenticate the TMForum callbacks");
       return;
     }
-    var secret = catalogCallbackSecret.trim();
 
     var auditor =
         new TmfCatalogEventAuditor(
-            otelLogger, monitor, clock, catalogDedupCacheSize, ownParticipantId);
+            otelLogger, monitor, clock, config.getCatalogDedupCacheSize(), ownParticipantId);
     portMappingRegistry.register(
-        new PortMapping(
-            TMF_EVENTS_CONTEXT,
-            tmfEventsApiConfiguration.port(),
-            tmfEventsApiConfiguration.path()));
+        new PortMapping(TMF_EVENTS_CONTEXT, config.getTmfEventsPort(), config.getTmfEventsPath()));
     webService.registerResource(
         TMF_EVENTS_CONTEXT,
         new TmfCatalogEventController(auditor, typeManager.getMapper(), monitor, secret));
@@ -251,24 +178,10 @@ public class OtelAuditExtension implements ServiceExtension {
             executor,
             productCatalogApi,
             withSecret(callbackUrl, secret),
-            catalogRetryInterval,
-            catalogUnsubscribe);
+            config.getCatalogRetryInterval(),
+            config.isCatalogUnsubscribe());
     // the secret is never logged
     monitor.info("Otel Audit: catalog audit via TMForum notifications, callback " + callbackUrl);
-  }
-
-  /** URL TMForum calls back, or {@code null} when neither it nor the hostname is configured. */
-  private String callbackUrl(Config config) {
-    if (catalogCallbackUrl != null && !catalogCallbackUrl.isBlank()) {
-      return catalogCallbackUrl.trim();
-    }
-    var hostname = config.getString(HOSTNAME_SETTING, null);
-    if (hostname == null || hostname.isBlank()) {
-      return null;
-    }
-    return String.format(
-        "http://%s:%d%s",
-        hostname.trim(), tmfEventsApiConfiguration.port(), tmfEventsApiConfiguration.path());
   }
 
   /** Adds the secret as a query parameter, which TMForum sends back on every notification. */
@@ -280,17 +193,4 @@ public class OtelAuditExtension implements ServiceExtension {
         + "="
         + URLEncoder.encode(secret, StandardCharsets.UTF_8);
   }
-
-  @Settings
-  record TmfEventsApiConfiguration(
-      @Setting(
-              key = "web.http." + TMF_EVENTS_CONTEXT + ".port",
-              description = "Port for the TMForum catalog events context",
-              defaultValue = TMF_EVENTS_PORT + "")
-          int port,
-      @Setting(
-              key = "web.http." + TMF_EVENTS_CONTEXT + ".path",
-              description = "Path for the TMForum catalog events context",
-              defaultValue = TMF_EVENTS_PATH)
-          String path) {}
 }

@@ -26,6 +26,7 @@ import static org.mockito.Mockito.when;
 
 import io.opentelemetry.api.logs.Logger;
 import java.time.Clock;
+import java.util.HashMap;
 import java.util.Map;
 import org.eclipse.edc.connector.controlplane.contract.spi.validation.ContractValidationService;
 import org.eclipse.edc.policy.engine.spi.PolicyContext;
@@ -63,19 +64,11 @@ public class OtelPolicyAuditExtensionTest {
   @BeforeEach
   void setUp() {
     when(context.getMonitor()).thenReturn(monitor);
-    when(context.getConfig())
-        .thenReturn(
-            ConfigFactory.fromMap(
-                Map.of(
-                    "edc.otel.enabled", "true", "edc.participant.id", "urn:connector:fdsc-edc")));
+    givenConfig(Map.of());
   }
 
   @Test
-  void decoratesTheValidationServiceAndObservesEvaluations() throws Exception {
-    setConfig(
-        new OtelPolicyAuditExtension.PolicyAuditConfig(
-            true, PolicyEvaluationAuditValidator.DEFAULT_EXCLUDED_SCOPES));
-
+  void decoratesTheValidationServiceAndObservesEvaluations() {
     extension.initialize(context);
 
     verify(policyEngine)
@@ -88,10 +81,8 @@ public class OtelPolicyAuditExtensionTest {
   }
 
   @Test
-  void disabledAuditRegistersTheOriginalServiceUnchanged() throws Exception {
-    setConfig(
-        new OtelPolicyAuditExtension.PolicyAuditConfig(
-            false, PolicyEvaluationAuditValidator.DEFAULT_EXCLUDED_SCOPES));
+  void disabledAuditRegistersTheOriginalServiceUnchanged() {
+    givenConfig(Map.of(PolicyAuditConfig.ENABLED_KEY, "false"));
 
     extension.initialize(context);
 
@@ -100,11 +91,8 @@ public class OtelPolicyAuditExtensionTest {
   }
 
   @Test
-  void disabledTelemetryRegistersTheOriginalServiceUnchanged() throws Exception {
+  void disabledTelemetryRegistersTheOriginalServiceUnchanged() {
     when(context.getConfig()).thenReturn(ConfigFactory.fromMap(Map.of()));
-    setConfig(
-        new OtelPolicyAuditExtension.PolicyAuditConfig(
-            true, PolicyEvaluationAuditValidator.DEFAULT_EXCLUDED_SCOPES));
 
     extension.initialize(context);
 
@@ -112,10 +100,11 @@ public class OtelPolicyAuditExtensionTest {
     verify(policyEngine, never()).registerPostValidator(any(), any());
   }
 
-  // EDC sets @Configuration fields by reflection; Mockito only injects the @Inject services
-  private void setConfig(OtelPolicyAuditExtension.PolicyAuditConfig config) throws Exception {
-    var field = OtelPolicyAuditExtension.class.getDeclaredField("config");
-    field.setAccessible(true);
-    field.set(extension, config);
+  /** Telemetry is opt-in, so every test but the disabled one enables it. */
+  private void givenConfig(Map<String, String> settings) {
+    var withTelemetry = new HashMap<>(settings);
+    withTelemetry.put("edc.otel.enabled", "true");
+    withTelemetry.put("edc.participant.id", "urn:connector:fdsc-edc");
+    when(context.getConfig()).thenReturn(ConfigFactory.fromMap(withTelemetry));
   }
 }
