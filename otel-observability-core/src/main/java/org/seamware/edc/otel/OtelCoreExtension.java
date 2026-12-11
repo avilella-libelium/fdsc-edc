@@ -31,6 +31,10 @@ import io.opentelemetry.sdk.logs.export.LogRecordExporter;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.export.MetricExporter;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 import org.eclipse.edc.runtime.metamodel.annotation.Extension;
 import org.eclipse.edc.runtime.metamodel.annotation.Provides;
@@ -87,13 +91,33 @@ public class OtelCoreExtension implements ServiceExtension {
     monitor = context.getMonitor();
     var config = OtelCoreConfig.fromConfig(context.getConfig());
     if (!config.isEnabled()) {
-      var noop = OpenTelemetry.noop();
-      context.registerService(Logger.class, noop.getLogsBridge().get(AUDIT_SCOPE_NAME));
-      context.registerService(Meter.class, noop.getMeter(METRICS_SCOPE_NAME));
+      registerNoop(context);
       monitor.info("Otel Core: disabled via " + ENABLED_SETTING + ", no telemetry is exported");
       return;
     }
+    LogRecordExporter logExporter;
+    MetricExporter metricExporter;
     var exportConfig = resolveExportConfig(config);
+    try {
+      exportConfig =
+          exportConfig.withSecurity(
+              config.getOtlpHeaders(),
+              config.getOtlpLogsHeaders(),
+              config.getOtlpMetricsHeaders(),
+              new OtlpExportConfig.Tls(
+                  config.getOtlpCertificate(),
+                  config.getOtlpClientKey(),
+                  config.getOtlpClientCertificate()));
+      logExporter = logExporter(exportConfig);
+      metricExporter = metricExporter(exportConfig);
+    } catch (IllegalArgumentException | IllegalStateException | UncheckedIOException e) {
+      // a wrong header or certificate must not take the connector down: export nothing instead
+      registerNoop(context);
+      monitor.severe(
+          "Otel Core: invalid OTLP exporter configuration, no telemetry is exported: "
+              + e.getMessage());
+      return;
+    }
     var resource =
         OtlpExportConfig.resource(
             config.getServiceName(),
@@ -113,15 +137,13 @@ public class OtelCoreExtension implements ServiceExtension {
     sdkLoggerProvider =
         SdkLoggerProvider.builder()
             .setResource(resource)
-            .addLogRecordProcessor(
-                BatchLogRecordProcessor.builder(logExporter(exportConfig)).build())
+            .addLogRecordProcessor(BatchLogRecordProcessor.builder(logExporter).build())
             .build();
 
     sdkMeterProvider =
         SdkMeterProvider.builder()
             .setResource(resource)
-            .registerMetricReader(
-                PeriodicMetricReader.builder(metricExporter(exportConfig)).build())
+            .registerMetricReader(PeriodicMetricReader.builder(metricExporter).build())
             .build();
 
     var openTelemetry =
@@ -137,6 +159,12 @@ public class OtelCoreExtension implements ServiceExtension {
     context.registerService(Meter.class, otelMeter);
 
     monitor.info("Otel Core Extension initialized successfully");
+  }
+
+  private static void registerNoop(ServiceExtensionContext context) {
+    var noop = OpenTelemetry.noop();
+    context.registerService(Logger.class, noop.getLogsBridge().get(AUDIT_SCOPE_NAME));
+    context.registerService(Meter.class, noop.getMeter(METRICS_SCOPE_NAME));
   }
 
   @Override
@@ -196,18 +224,67 @@ public class OtelCoreExtension implements ServiceExtension {
   }
 
   private static LogRecordExporter logExporter(OtlpExportConfig config) {
+    var tls = config.tls();
     return switch (config.protocol()) {
-      case GRPC -> OtlpGrpcLogRecordExporter.builder().setEndpoint(config.logsEndpoint()).build();
-      case HTTP_PROTOBUF ->
-          OtlpHttpLogRecordExporter.builder().setEndpoint(config.logsEndpoint()).build();
+      case GRPC -> {
+        var builder = OtlpGrpcLogRecordExporter.builder().setEndpoint(config.logsEndpoint());
+        config.logsHeaders().forEach(builder::addHeader);
+        if (tls.certificate() != null) {
+          builder.setTrustedCertificates(read(tls.certificate()));
+        }
+        if (tls.clientKey() != null) {
+          builder.setClientTls(read(tls.clientKey()), read(tls.clientCertificate()));
+        }
+        yield builder.build();
+      }
+      case HTTP_PROTOBUF -> {
+        var builder = OtlpHttpLogRecordExporter.builder().setEndpoint(config.logsEndpoint());
+        config.logsHeaders().forEach(builder::addHeader);
+        if (tls.certificate() != null) {
+          builder.setTrustedCertificates(read(tls.certificate()));
+        }
+        if (tls.clientKey() != null) {
+          builder.setClientTls(read(tls.clientKey()), read(tls.clientCertificate()));
+        }
+        yield builder.build();
+      }
     };
   }
 
   private static MetricExporter metricExporter(OtlpExportConfig config) {
+    var tls = config.tls();
     return switch (config.protocol()) {
-      case GRPC -> OtlpGrpcMetricExporter.builder().setEndpoint(config.metricsEndpoint()).build();
-      case HTTP_PROTOBUF ->
-          OtlpHttpMetricExporter.builder().setEndpoint(config.metricsEndpoint()).build();
+      case GRPC -> {
+        var builder = OtlpGrpcMetricExporter.builder().setEndpoint(config.metricsEndpoint());
+        config.metricsHeaders().forEach(builder::addHeader);
+        if (tls.certificate() != null) {
+          builder.setTrustedCertificates(read(tls.certificate()));
+        }
+        if (tls.clientKey() != null) {
+          builder.setClientTls(read(tls.clientKey()), read(tls.clientCertificate()));
+        }
+        yield builder.build();
+      }
+      case HTTP_PROTOBUF -> {
+        var builder = OtlpHttpMetricExporter.builder().setEndpoint(config.metricsEndpoint());
+        config.metricsHeaders().forEach(builder::addHeader);
+        if (tls.certificate() != null) {
+          builder.setTrustedCertificates(read(tls.certificate()));
+        }
+        if (tls.clientKey() != null) {
+          builder.setClientTls(read(tls.clientKey()), read(tls.clientCertificate()));
+        }
+        yield builder.build();
+      }
     };
+  }
+
+  /** Reads a PEM file named in the configuration. */
+  private static byte[] read(String path) {
+    try {
+      return Files.readAllBytes(Path.of(path));
+    } catch (IOException e) {
+      throw new UncheckedIOException("cannot read " + path, e);
+    }
   }
 }

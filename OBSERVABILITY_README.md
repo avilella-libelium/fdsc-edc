@@ -62,6 +62,12 @@ default.
 | `otel.exporter.otlp.logs.endpoint` | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | — | Full logs endpoint, used as is |
 | `otel.exporter.otlp.metrics.endpoint` | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | — | Full metrics endpoint, used as is |
 | `otel.exporter.otlp.protocol` | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` | `http/protobuf` or `grpc`. Any other value logs a warning and falls back to `http/protobuf` |
+| `otel.exporter.otlp.headers` | `OTEL_EXPORTER_OTLP_HEADERS` | — | Headers sent with every export, `key=value,key=value`, e.g. `Authorization=Bearer%20<token>`. Values are percent-decoded; a literal `+` is kept |
+| `otel.exporter.otlp.logs.headers` | `OTEL_EXPORTER_OTLP_LOGS_HEADERS` | — | Headers for logs. When set, it **replaces** the general headers for logs (not merged), as in the OpenTelemetry SDK |
+| `otel.exporter.otlp.metrics.headers` | `OTEL_EXPORTER_OTLP_METRICS_HEADERS` | — | Headers for metrics, same rule |
+| `otel.exporter.otlp.certificate` | `OTEL_EXPORTER_OTLP_CERTIFICATE` | — | Path to the PEM certificate(s) trusted to verify the collector (e.g. a private CA). Without it, an `https://` endpoint is verified against the JVM truststore |
+| `otel.exporter.otlp.client.key` | `OTEL_EXPORTER_OTLP_CLIENT_KEY` | — | Path to the PEM private key for mTLS. Must be set together with the client certificate |
+| `otel.exporter.otlp.client.certificate` | `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE` | — | Path to the PEM client certificate for mTLS |
 | `otel.service.name` | `OTEL_SERVICE_NAME` | `fdsc-edc` | `service.name` resource attribute |
 | `otel.resource.attributes` | `OTEL_RESOURCE_ATTRIBUTES` | — | Extra resource attributes, `key=value,key=value` |
 | `edc.otel.service.namespace` | `EDC_OTEL_SERVICE_NAMESPACE` | — | `service.namespace` resource attribute. Omitted when not set |
@@ -95,6 +101,26 @@ the protocol is HTTP.
 
 For `service.name`, `OTEL_SERVICE_NAME` overrides a `service.name=` entry in
 `OTEL_RESOURCE_ATTRIBUTES`.
+
+### Authentication and TLS
+
+Use an `https://` endpoint for TLS. Header values and the client key are never logged; pass them
+from a secret store (e.g. a Kubernetes Secret mounted as a file or exposed as an environment
+variable), never commit them. Example for a collector behind a private CA with a bearer token:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=https://otel-collector.monitoring:4318
+OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20${OTEL_TOKEN}
+OTEL_EXPORTER_OTLP_CERTIFICATE=/etc/otel/tls/ca.pem
+```
+
+An invalid value (a certificate that cannot be read or parsed, a client key without its
+certificate) does not stop the connector: it logs
+`Otel Core: invalid OTLP exporter configuration, no telemetry is exported: …` as an error and
+exports nothing until it is fixed.
+
+Signal-specific certificate variables (`OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE`, …) and
+`OTEL_EXPORTER_OTLP_COMPRESSION` / `_TIMEOUT` are not supported.
 
 ### Ignored variables
 

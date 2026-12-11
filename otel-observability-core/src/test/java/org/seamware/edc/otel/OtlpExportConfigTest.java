@@ -17,10 +17,12 @@
 package org.seamware.edc.otel;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.opentelemetry.api.common.AttributeKey;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.seamware.edc.otel.OtlpExportConfig.Protocol;
 
@@ -163,5 +165,69 @@ public class OtlpExportConfigTest {
     assertNull(resource.getAttribute(OtlpExportConfig.SERVICE_NAMESPACE));
     assertNull(resource.getAttribute(OtlpExportConfig.SERVICE_INSTANCE_ID));
     assertNull(resource.getAttribute(OtlpExportConfig.DATASPACE_PARTICIPANT_ID));
+  }
+
+  @Test
+  void noHeadersOrTlsByDefault() {
+    var config = OtlpExportConfig.resolve(null, null, null, null, null, null);
+
+    assertEquals(Map.of(), config.logsHeaders());
+    assertEquals(Map.of(), config.metricsHeaders());
+    assertEquals(OtlpExportConfig.Tls.NONE, config.tls());
+  }
+
+  @Test
+  void generalHeadersApplyToBothSignals() {
+    var config =
+        OtlpExportConfig.resolve(null, null, null, null, null, null)
+            .withSecurity(
+                "Authorization=Bearer%20abc, X-Tenant=dataspace-a",
+                null, null, OtlpExportConfig.Tls.NONE);
+
+    var expected = Map.of("Authorization", "Bearer abc", "X-Tenant", "dataspace-a");
+    assertEquals(expected, config.logsHeaders());
+    assertEquals(expected, config.metricsHeaders());
+  }
+
+  @Test
+  void signalHeadersReplaceTheGeneralOnes() {
+    var config =
+        OtlpExportConfig.resolve(null, null, null, null, null, null)
+            .withSecurity("X-General=1", "X-Logs=2", null, OtlpExportConfig.Tls.NONE);
+
+    assertEquals(Map.of("X-Logs", "2"), config.logsHeaders());
+    assertEquals(Map.of("X-General", "1"), config.metricsHeaders());
+  }
+
+  @Test
+  void base64HeaderValuesKeepTheirPlusAndEquals() {
+    assertEquals(
+        Map.of("Authorization", "Basic dXNlcjpw+YXNz=="),
+        OtlpExportConfig.parseHeaders("Authorization=Basic%20dXNlcjpw+YXNz=="));
+  }
+
+  @Test
+  void malformedHeaderEntriesAreIgnored() {
+    assertEquals(Map.of("a", "1"), OtlpExportConfig.parseHeaders("a=1,novalue,=orphan,"));
+  }
+
+  @Test
+  void clientKeyNeedsTheClientCertificate() {
+    var config = OtlpExportConfig.resolve(null, null, null, null, null, null);
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            config.withSecurity(
+                null, null, null, new OtlpExportConfig.Tls(null, "/tls/client.key", null)));
+  }
+
+  @Test
+  void headerValuesAreNotPrinted() {
+    var config =
+        OtlpExportConfig.resolve(null, null, null, null, null, null)
+            .withSecurity("Authorization=secret-token", null, null, OtlpExportConfig.Tls.NONE);
+
+    assertFalse(config.toString().contains("secret-token"));
   }
 }

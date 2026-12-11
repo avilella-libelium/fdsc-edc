@@ -19,7 +19,10 @@ package org.seamware.edc.otel;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.sdk.resources.Resource;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -31,7 +34,24 @@ import java.util.Map;
  * over the defaults. A deployment configured only with the standard variables therefore works
  * without any EDC-specific setting.
  */
-public record OtlpExportConfig(Protocol protocol, String logsEndpoint, String metricsEndpoint) {
+public record OtlpExportConfig(
+    Protocol protocol,
+    String logsEndpoint,
+    String metricsEndpoint,
+    Map<String, String> logsHeaders,
+    Map<String, String> metricsHeaders,
+    Tls tls) {
+
+  /**
+   * PEM files securing the connection to the collector, each {@code null} when not set.
+   *
+   * @param certificate certificates trusted to verify the collector; the JVM truststore otherwise
+   * @param clientKey private key presented for mTLS, set together with {@code clientCertificate}
+   * @param clientCertificate certificate presented for mTLS
+   */
+  public record Tls(String certificate, String clientKey, String clientCertificate) {
+    public static final Tls NONE = new Tls(null, null, null);
+  }
 
   /** OTLP transport, as named by {@code OTEL_EXPORTER_OTLP_PROTOCOL}. */
   public enum Protocol {
@@ -87,7 +107,73 @@ public record OtlpExportConfig(Protocol protocol, String logsEndpoint, String me
         firstNonBlank(
             edcMetricsEndpoint,
             metricsEndpoint,
-            signalEndpoint(baseEndpoint, resolvedProtocol, METRICS_PATH)));
+            signalEndpoint(baseEndpoint, resolvedProtocol, METRICS_PATH)),
+        Map.of(),
+        Map.of(),
+        Tls.NONE);
+  }
+
+  /**
+   * Adds the headers and the TLS files. As in the OpenTelemetry SDK, a signal-specific header
+   * setting replaces the general one instead of being merged with it.
+   *
+   * @param headers {@code OTEL_EXPORTER_OTLP_HEADERS}
+   * @param logsHeaders {@code OTEL_EXPORTER_OTLP_LOGS_HEADERS}
+   * @param metricsHeaders {@code OTEL_EXPORTER_OTLP_METRICS_HEADERS}
+   * @param tls PEM files from {@code OTEL_EXPORTER_OTLP_CERTIFICATE}, {@code
+   *     OTEL_EXPORTER_OTLP_CLIENT_KEY} and {@code OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE}
+   * @throws IllegalArgumentException when only one of the client key and certificate is set
+   */
+  public OtlpExportConfig withSecurity(
+      String headers, String logsHeaders, String metricsHeaders, Tls tls) {
+    if ((tls.clientKey() == null) != (tls.clientCertificate() == null)) {
+      throw new IllegalArgumentException(
+          OtelCoreConfig.OTLP_CLIENT_KEY_KEY
+              + " and "
+              + OtelCoreConfig.OTLP_CLIENT_CERTIFICATE_KEY
+              + " must be set together");
+    }
+    return new OtlpExportConfig(
+        protocol,
+        logsEndpoint,
+        metricsEndpoint,
+        parseHeaders(isBlank(logsHeaders) ? headers : logsHeaders),
+        parseHeaders(isBlank(metricsHeaders) ? headers : metricsHeaders),
+        tls);
+  }
+
+  /** Header values usually carry credentials, so only their names are printed. */
+  @Override
+  public String toString() {
+    return String.format(
+        "OtlpExportConfig[protocol=%s, logsEndpoint=%s, metricsEndpoint=%s, logsHeaders=%s,"
+            + " metricsHeaders=%s, tls=%s]",
+        protocol,
+        logsEndpoint,
+        metricsEndpoint,
+        logsHeaders.keySet(),
+        metricsHeaders.keySet(),
+        tls);
+  }
+
+  /**
+   * Parses {@code key=value,key=value}. Values are percent-decoded as the OpenTelemetry
+   * specification requires; a literal {@code +} is kept, so base64 credentials survive.
+   */
+  static Map<String, String> parseHeaders(String headers) {
+    var parsed = new LinkedHashMap<String, String>();
+    if (isBlank(headers)) {
+      return Map.of();
+    }
+    Arrays.stream(headers.split(","))
+        .map(pair -> pair.split("=", 2))
+        .filter(pair -> pair.length == 2 && !pair[0].isBlank())
+        .forEach(
+            pair ->
+                parsed.put(
+                    pair[0].trim(),
+                    URLDecoder.decode(pair[1].trim().replace("+", "%2B"), StandardCharsets.UTF_8)));
+    return Collections.unmodifiableMap(parsed);
   }
 
   /**

@@ -56,6 +56,30 @@ public class OtelCoreConfig {
   /** {@code OTEL_EXPORTER_OTLP_PROTOCOL}: {@code http/protobuf} or {@code grpc}. */
   public static final String OTLP_PROTOCOL_KEY = "otel.exporter.otlp.protocol";
 
+  /**
+   * {@code OTEL_EXPORTER_OTLP_HEADERS}: {@code key=value,key=value} sent with every export, e.g. an
+   * {@code Authorization} header. Values may be percent-encoded.
+   */
+  public static final String OTLP_HEADERS_KEY = "otel.exporter.otlp.headers";
+
+  /** {@code OTEL_EXPORTER_OTLP_LOGS_HEADERS}: replaces the general headers for logs. */
+  public static final String OTLP_LOGS_HEADERS_KEY = "otel.exporter.otlp.logs.headers";
+
+  /** {@code OTEL_EXPORTER_OTLP_METRICS_HEADERS}: replaces the general headers for metrics. */
+  public static final String OTLP_METRICS_HEADERS_KEY = "otel.exporter.otlp.metrics.headers";
+
+  /**
+   * {@code OTEL_EXPORTER_OTLP_CERTIFICATE}: path to the PEM certificates trusted to verify the
+   * collector. Without it, the JVM truststore is used.
+   */
+  public static final String OTLP_CERTIFICATE_KEY = "otel.exporter.otlp.certificate";
+
+  /** {@code OTEL_EXPORTER_OTLP_CLIENT_KEY}: path to the PEM private key for mTLS. */
+  public static final String OTLP_CLIENT_KEY_KEY = "otel.exporter.otlp.client.key";
+
+  /** {@code OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE}: path to the PEM client certificate for mTLS. */
+  public static final String OTLP_CLIENT_CERTIFICATE_KEY = "otel.exporter.otlp.client.certificate";
+
   /** {@code OTEL_SERVICE_NAME}. */
   public static final String SERVICE_NAME_KEY = "otel.service.name";
 
@@ -76,6 +100,13 @@ public class OtelCoreConfig {
   private String otlpLogsEndpoint;
   private String otlpMetricsEndpoint;
   private String otlpProtocol = DEFAULT_OTLP_PROTOCOL;
+  // headers usually carry credentials
+  @ToString.Exclude private String otlpHeaders;
+  @ToString.Exclude private String otlpLogsHeaders;
+  @ToString.Exclude private String otlpMetricsHeaders;
+  private String otlpCertificate;
+  private String otlpClientKey;
+  private String otlpClientCertificate;
   private String serviceName;
   private String resourceAttributes;
   private String participantId;
@@ -112,6 +143,30 @@ public class OtelCoreConfig {
     return otlpProtocol;
   }
 
+  public String getOtlpHeaders() {
+    return otlpHeaders;
+  }
+
+  public String getOtlpLogsHeaders() {
+    return otlpLogsHeaders;
+  }
+
+  public String getOtlpMetricsHeaders() {
+    return otlpMetricsHeaders;
+  }
+
+  public String getOtlpCertificate() {
+    return otlpCertificate;
+  }
+
+  public String getOtlpClientKey() {
+    return otlpClientKey;
+  }
+
+  public String getOtlpClientCertificate() {
+    return otlpClientCertificate;
+  }
+
   public String getServiceName() {
     return serviceName;
   }
@@ -133,6 +188,13 @@ public class OtelCoreConfig {
     ConfigValues.string(config, OTLP_LOGS_ENDPOINT_KEY).ifPresent(builder::otlpLogsEndpoint);
     ConfigValues.string(config, OTLP_METRICS_ENDPOINT_KEY).ifPresent(builder::otlpMetricsEndpoint);
     ConfigValues.string(config, OTLP_PROTOCOL_KEY).ifPresent(builder::otlpProtocol);
+    ConfigValues.string(config, OTLP_HEADERS_KEY).ifPresent(builder::otlpHeaders);
+    ConfigValues.string(config, OTLP_LOGS_HEADERS_KEY).ifPresent(builder::otlpLogsHeaders);
+    ConfigValues.string(config, OTLP_METRICS_HEADERS_KEY).ifPresent(builder::otlpMetricsHeaders);
+    ConfigValues.string(config, OTLP_CERTIFICATE_KEY).ifPresent(builder::otlpCertificate);
+    ConfigValues.string(config, OTLP_CLIENT_KEY_KEY).ifPresent(builder::otlpClientKey);
+    ConfigValues.string(config, OTLP_CLIENT_CERTIFICATE_KEY)
+        .ifPresent(builder::otlpClientCertificate);
     ConfigValues.string(config, SERVICE_NAME_KEY).ifPresent(builder::serviceName);
     ConfigValues.string(config, RESOURCE_ATTRIBUTES_KEY).ifPresent(builder::resourceAttributes);
     ConfigValues.string(config, PARTICIPANT_ID_KEY).ifPresent(builder::participantId);
@@ -187,6 +249,36 @@ public class OtelCoreConfig {
 
     public Builder otlpProtocol(String otlpProtocol) {
       otelCoreConfig.otlpProtocol = otlpProtocol;
+      return this;
+    }
+
+    public Builder otlpHeaders(String otlpHeaders) {
+      otelCoreConfig.otlpHeaders = otlpHeaders;
+      return this;
+    }
+
+    public Builder otlpLogsHeaders(String otlpLogsHeaders) {
+      otelCoreConfig.otlpLogsHeaders = otlpLogsHeaders;
+      return this;
+    }
+
+    public Builder otlpMetricsHeaders(String otlpMetricsHeaders) {
+      otelCoreConfig.otlpMetricsHeaders = otlpMetricsHeaders;
+      return this;
+    }
+
+    public Builder otlpCertificate(String otlpCertificate) {
+      otelCoreConfig.otlpCertificate = otlpCertificate;
+      return this;
+    }
+
+    public Builder otlpClientKey(String otlpClientKey) {
+      otelCoreConfig.otlpClientKey = otlpClientKey;
+      return this;
+    }
+
+    public Builder otlpClientCertificate(String otlpClientCertificate) {
+      otelCoreConfig.otlpClientCertificate = otlpClientCertificate;
       return this;
     }
 
