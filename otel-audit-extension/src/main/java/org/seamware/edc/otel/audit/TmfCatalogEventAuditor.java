@@ -33,7 +33,9 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.eclipse.edc.spi.monitor.Monitor;
 import org.seamware.edc.otel.OwnParticipantId;
 
@@ -79,6 +81,9 @@ public class TmfCatalogEventAuditor {
   static final String CONTRACT_POLICY_KEY = "contractPolicy";
   static final String ACCESS_POLICY_KEY = "accessPolicy";
   static final String UID_KEY = "http://www.w3.org/ns/odrl/2/uid";
+  // compacted forms of the policy id: the ODRL context maps "uid" to "@id"
+  static final String COMPACT_UID_KEY = "uid";
+  static final String JSON_LD_ID_KEY = "@id";
   static final String UPSTREAM_ADDRESS_KEY = "upstreamAddress";
 
   // TMF620 notification and entity fields
@@ -245,6 +250,9 @@ public class TmfCatalogEventAuditor {
    * Whether TMFEdcMapper would expose the entity through DSP: a product specification needs an
    * {@code upstreamAddress} characteristic, a product offering a contract definition term with both
    * the contract and the access policy. Entities that never reach DSP are not audited.
+   *
+   * <p>As in TMFEdcMapper, only the presence of the policies is checked: the mapper JSON-LD expands
+   * them, so the policy may arrive expanded or compacted.
    */
   private static boolean reachableViaDsp(String domain, Map<String, Object> entity) {
     if (DOMAIN_ASSET.equals(domain)) {
@@ -257,9 +265,7 @@ public class TmfCatalogEventAuditor {
     if (DOMAIN_CONTRACT_DEFINITION.equals(domain)) {
       return contractDefinitionTerm(entity)
           .filter(
-              term ->
-                  policyUid(term, CONTRACT_POLICY_KEY) != null
-                      && policyUid(term, ACCESS_POLICY_KEY) != null)
+              term -> term.get(CONTRACT_POLICY_KEY) != null && term.get(ACCESS_POLICY_KEY) != null)
           .isPresent();
     }
     return true;
@@ -276,8 +282,14 @@ public class TmfCatalogEventAuditor {
         .findFirst();
   }
 
+  /** Policy id, whether the policy is expanded or compacted; {@code null} when it has none. */
   private static String policyUid(Map<String, Object> term, String policyKey) {
-    return asString(asMap(term.get(policyKey)).get(UID_KEY));
+    var policy = asMap(term.get(policyKey));
+    return Stream.of(UID_KEY, COMPACT_UID_KEY, JSON_LD_ID_KEY)
+        .map(key -> asString(policy.get(key)))
+        .filter(Objects::nonNull)
+        .findFirst()
+        .orElse(null);
   }
 
   @SuppressWarnings("unchecked")

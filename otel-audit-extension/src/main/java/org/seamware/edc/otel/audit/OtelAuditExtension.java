@@ -20,7 +20,7 @@ import io.opentelemetry.api.logs.Logger;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import okhttp3.OkHttpClient;
 import org.eclipse.edc.connector.controlplane.contract.spi.event.contractnegotiation.ContractNegotiationEvent;
 import org.eclipse.edc.connector.controlplane.transfer.spi.event.TransferProcessEvent;
@@ -163,13 +163,15 @@ public class OtelAuditExtension implements ServiceExtension {
         new TmfCatalogEventController(auditor, typeManager.getMapper(), monitor, secret));
 
     var executor =
-        Executors.newScheduledThreadPool(
+        new ScheduledThreadPoolExecutor(
             TmfHubSubscriber.EVENT_TYPES.size(),
             runnable -> {
               var thread = new Thread(runnable, "otel-audit-tmf-hub");
               thread.setDaemon(true);
               return thread;
             });
+    // pending retries are dropped on shutdown instead of delaying it
+    executor.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
     hubSubscriber =
         new TmfHubSubscriber(
             okHttpClient,

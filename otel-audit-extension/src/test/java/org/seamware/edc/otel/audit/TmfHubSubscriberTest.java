@@ -17,6 +17,7 @@
 package org.seamware.edc.otel.audit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -29,7 +30,9 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import okhttp3.Call;
 import okhttp3.MediaType;
@@ -58,12 +61,13 @@ public class TmfHubSubscriberTest {
   private TmfHubSubscriber subscriber;
 
   @BeforeEach
-  void setUp() {
+  void setUp() throws Exception {
     httpClient = mock(OkHttpClient.class);
     call = mock(Call.class);
     executor = mock(ScheduledExecutorService.class);
     when(httpClient.newCall(any())).thenReturn(call);
     when(call.timeout()).thenReturn(new Timeout());
+    when(executor.awaitTermination(any(Long.class), any())).thenReturn(true);
     subscriber = subscriber(true);
   }
 
@@ -146,7 +150,53 @@ public class TmfHubSubscriberTest {
     assertEquals(
         "http://tmforum:8632/tmf-api/productCatalogManagement/v4/hub/sub-1",
         delete.url().toString());
+    verify(executor).shutdown();
+    verify(executor, never()).shutdownNow();
+  }
+
+  @Test
+  void stuckSubscriptionsAreInterruptedAfterTheTimeout() throws Exception {
+    when(executor.awaitTermination(any(Long.class), any())).thenReturn(false);
+
+    subscriber.stop();
+
+    verify(executor).shutdown();
     verify(executor).shutdownNow();
+  }
+
+  @Test
+  void subscriptionInFlightWhenStoppingIsFinishedAndDeleted() throws Exception {
+    var realExecutor = new ScheduledThreadPoolExecutor(1);
+    realExecutor.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+    var inFlight = new CountDownLatch(1);
+    when(call.execute())
+        .thenAnswer(
+            invocation -> {
+              inFlight.countDown();
+              // TMForum is still answering when the connector starts shutting down
+              Thread.sleep(300);
+              return response(201, "{\"id\":\"sub-1\"}");
+            })
+        .thenReturn(response(204));
+    var stopping =
+        new TmfHubSubscriber(
+            httpClient,
+            new ObjectMapper(),
+            mock(Monitor.class),
+            realExecutor,
+            CATALOG_API,
+            CALLBACK,
+            30,
+            true);
+    realExecutor.execute(() -> stopping.subscribe(EVENT_TYPE));
+    assertTrue(inFlight.await(5, TimeUnit.SECONDS));
+
+    stopping.stop();
+
+    var captor = ArgumentCaptor.forClass(Request.class);
+    verify(httpClient, times(2)).newCall(captor.capture());
+    assertEquals("DELETE", captor.getAllValues().get(1).method());
+    assertTrue(realExecutor.isTerminated());
   }
 
   @Test
@@ -169,7 +219,7 @@ public class TmfHubSubscriberTest {
     keeping.stop();
 
     verify(httpClient, times(1)).newCall(any());
-    verify(executor, never()).awaitTermination(any(Long.class), any());
+    verify(executor).shutdown();
   }
 
   @Test

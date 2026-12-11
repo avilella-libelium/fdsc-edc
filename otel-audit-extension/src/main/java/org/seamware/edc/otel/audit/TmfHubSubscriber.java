@@ -94,16 +94,22 @@ public class TmfHubSubscriber {
     EVENT_TYPES.forEach(eventType -> executor.execute(() -> subscribe(eventType)));
   }
 
+  /**
+   * Lets an in-flight subscription finish, so that its id is known and it can be deleted, and drops
+   * the pending retries. Only interrupts the subscriptions still running after the timeout.
+   */
   public void stop() {
-    executor.shutdownNow();
+    executor.shutdown();
+    try {
+      if (!executor.awaitTermination(SHUTDOWN_TIMEOUT.toSeconds(), TimeUnit.SECONDS)) {
+        executor.shutdownNow();
+      }
+    } catch (InterruptedException e) {
+      executor.shutdownNow();
+      Thread.currentThread().interrupt();
+    }
     if (!unsubscribeOnStop) {
       return;
-    }
-    try {
-      // a subscription created while stopping would otherwise be left behind
-      executor.awaitTermination(SHUTDOWN_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
     }
     createdSubscriptions.forEach(this::unsubscribe);
     createdSubscriptions.clear();

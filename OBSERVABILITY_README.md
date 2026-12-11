@@ -290,6 +290,20 @@ With the defaults and `edc.hostname=fdsc-edc`, the callback is
 registered with the old one stay in TMForum and their calls are rejected: delete them from the hub
 (a graceful shutdown with the old secret already removes them, see below).
 
+**Where the secret is exposed.** The TMF620 hub only takes a callback URL, with no way to set a
+header, so the secret travels as a query parameter. As a consequence:
+
+- it is stored in TMForum, as part of each hub subscription, and visible to anyone who can read
+  the subscriptions there;
+- it can end up in the access logs of any proxy or ingress between TMForum and the connector, and
+  with the default `http://` callback it travels in clear text.
+
+Keep the `tmfevents` port internal (TMForum and the connector in the same cluster, a
+NetworkPolicy allowing only TMForum), use an `https://` `edc.otel.audit.catalog.callback-url` if
+the callback crosses an untrusted network, and do not log query strings on that path. Rotate the
+secret if it may have leaked: restart the connector with the new value so the subscriptions are
+registered again.
+
 ### Prerequisites
 
 1. **TMForum extension enabled.** The connector needs `tmfExtension.enabled=true` and
@@ -341,7 +355,7 @@ Body: `Audit: <Domain><Action>`, e.g. `Audit: AssetCreated`, `Audit: ContractDef
 | `catalog.asset.id` | EDC asset id (the `externalId` of the ProductSpecification) |
 | `catalog.definition.id` | EDC contract definition id (the `externalId` of the ProductOffering) |
 | `tmf.product_specification.id` | Contract definition only: the ProductSpecification it points to |
-| `catalog.policy.id`, `catalog.access.policy.id` | Contract definition only: ODRL `uid` of the contract and access policies |
+| `catalog.policy.id`, `catalog.access.policy.id` | Contract definition only: id of the contract and access policies, from the expanded ODRL `uid`, or the compacted `uid` / `@id`. Omitted when the policy has none |
 
 Catalog records carry no `participant.context.id`: TMF620 notifications have no request context,
 and a value taken from the configuration would be an assumption rather than a fact.

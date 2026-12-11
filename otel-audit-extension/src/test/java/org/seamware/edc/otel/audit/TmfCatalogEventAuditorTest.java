@@ -220,6 +220,49 @@ public class TmfCatalogEventAuditorTest {
     assertEquals(0, exporter.getFinishedLogRecordItems().size());
   }
 
+  @Test
+  void offeringWithCompactedPoliciesIsAudited() {
+    // the hub may deliver the ODRL policies compacted; TMFEdcMapper expands them, so they reach DSP
+    var compactedTerm =
+        Map.<String, Object>of(
+            "name",
+            TmfCatalogEventAuditor.TERM_NAME_CONTRACT_DEFINITION,
+            TmfCatalogEventAuditor.CONTRACT_POLICY_KEY,
+            Map.of("@context", "http://www.w3.org/ns/odrl.jsonld", "uid", "P-CONTRACT"),
+            TmfCatalogEventAuditor.ACCESS_POLICY_KEY,
+            Map.of("@context", "http://www.w3.org/ns/odrl.jsonld", "@id", "P-ACCESS"));
+    auditor.audit(
+        notification(
+            "ProductOfferingCreateEvent",
+            "productOffering",
+            offering("t1", "Active", compactedTerm)));
+
+    var record = single();
+    assertEquals("P-CONTRACT", attr(record, TmfCatalogEventAuditor.ATTR_CONTRACT_POLICY_ID));
+    assertEquals("P-ACCESS", attr(record, TmfCatalogEventAuditor.ATTR_ACCESS_POLICY_ID));
+  }
+
+  @Test
+  void offeringWithPoliciesWithoutIdIsAuditedWithoutPolicyIds() {
+    var termWithoutIds =
+        Map.<String, Object>of(
+            "name",
+            TmfCatalogEventAuditor.TERM_NAME_CONTRACT_DEFINITION,
+            TmfCatalogEventAuditor.CONTRACT_POLICY_KEY,
+            Map.of("@type", "Set"),
+            TmfCatalogEventAuditor.ACCESS_POLICY_KEY,
+            Map.of("@type", "Set"));
+    auditor.audit(
+        notification(
+            "ProductOfferingCreateEvent",
+            "productOffering",
+            offering("t1", "Active", termWithoutIds)));
+
+    var record = single();
+    assertNull(attr(record, TmfCatalogEventAuditor.ATTR_CONTRACT_POLICY_ID));
+    assertNull(attr(record, TmfCatalogEventAuditor.ATTR_ACCESS_POLICY_ID));
+  }
+
   private static Map<String, Object> spec(String lastUpdate) {
     return spec(lastUpdate, List.of(Map.of("id", TmfCatalogEventAuditor.UPSTREAM_ADDRESS_KEY)));
   }
